@@ -3,6 +3,8 @@ local parse = require('lib.parse')
 local fights = { TIMELINE_MAX = 900 }
 
 local hit_field = { melee = "melee_hits", spell = "spell_hits", dot = "dot_ticks", ds = "shield_hits" }
+-- Only these kinds pair with a crit notice (match_crit); DoT ticks and shields never report one.
+local can_crit = { melee = true, spell = true }
 local sums = { "damage", "taken", "pet", "hits", "misses", "crits", "melee_hits", "spell_hits",
   "dot_ticks", "shield_hits", "resists", "melee_crits", "spell_crits" }
 
@@ -25,7 +27,8 @@ end
 local function actor(f, name, class)
   local a = f.actors[name]
   if not a then
-    a = { name = name, max = 0, abilities = {}, timeline = {} }
+    -- crit_damage is kept apart from sums: nil marks a restored fight that predates it (unknown, not zero).
+    a = { name = name, max = 0, abilities = {}, timeline = {}, crit_damage = 0 }
     for _, k in ipairs(sums) do a[k] = 0 end
     f.actors[name] = a
   end
@@ -230,6 +233,7 @@ local function outgoing_hit(f, a, pet, ev, sec, now, critical)
     a.crits = a.crits + 1
     local key = ev.kind == "spell" and "spell_crits" or "melee_crits"
     a[key] = a[key] + 1
+    a.crit_damage = a.crit_damage + amount
   end
   if amount > a.max then a.max, a.max_ability = amount, ev.ability end
   a.first, a.last = a.first or now, now
@@ -241,10 +245,11 @@ local function outgoing_hit(f, a, pet, ev, sec, now, critical)
   key = ability_key(a.abilities, label, ev.kind)
   local ab = a.abilities[key]
   if not ab then
-    ab = { name = label, kind = ev.kind, damage = 0, hits = 0, max = 0 }
+    ab = { name = label, kind = ev.kind, damage = 0, hits = 0, max = 0, crit_damage = 0 }
     a.abilities[key] = ab
   end
   ab.damage, ab.hits, ab.max = ab.damage + amount, ab.hits + 1, math.max(ab.max, amount)
+  if critical then ab.crit_damage = ab.crit_damage + amount end
   bucket(a.timeline, sec, amount)
   bucket(f.timeline, sec, amount)
   f.total = f.total + amount
@@ -372,6 +377,15 @@ local function by_value(x, y)
   return x.name < y.name
 end
 
+-- Damage from the kinds that can crit, the base for "how much bigger is a crit than a normal hit".
+local function crit_able_damage(a)
+  local sum = 0
+  for _, ab in pairs(a.abilities) do
+    if can_crit[ab.kind] then sum = sum + ab.damage end
+  end
+  return sum
+end
+
 function fights.ranked(f, by)
   by = by or "damage"
   local dur = f.duration or fights.duration(f)
@@ -388,6 +402,8 @@ function fights.ranked(f, by)
         accuracy = swings > 0 and a.melee_hits / swings * 100 or nil,
       }
       for _, k in ipairs(sums) do row[k] = a[k] end
+      row.crit_damage = a.crit_damage
+      if by == "damage" then row.crit_able_damage = crit_able_damage(a) end
       list[#list + 1] = row
     end
   end
@@ -401,9 +417,12 @@ function fights.abilities(f, name)
   local list = {}
   local duration = f.duration or fights.duration(f)
   for key, ab in pairs(a.abilities) do
+    -- crit_pct stays nil for a kind that cannot crit and for a restored ability that predates crit damage.
+    local known = can_crit[ab.kind] and ab.crit_damage
     list[#list + 1] = { name = key, kind = ab.kind, damage = ab.damage, hits = ab.hits, max = ab.max,
       avg = ab.hits > 0 and ab.damage / ab.hits or 0, pct = a.damage > 0 and ab.damage / a.damage * 100 or 0,
-      dps = ab.damage / duration }
+      dps = ab.damage / duration, crit_damage = known or nil,
+      crit_pct = known and ab.damage > 0 and known / ab.damage * 100 or nil }
   end
   table.sort(list, function(x, y)
     if x.damage ~= y.damage then return x.damage > y.damage end
@@ -428,6 +447,11 @@ local function copy(t)
   return out
 end
 
+-- A sum stays unknown (nil) once any part predates crit damage tracking.
+local function add_known(x, y)
+  if x and y then return x + y end
+end
+
 -- Completed rollups never change between fights. When overlaying a live fight, copy only rows it touches.
 local function add(s, f, live, merging)
   local duration = f.duration or fights.duration(f)
@@ -446,6 +470,7 @@ local function add(s, f, live, merging)
     end
     local b = actor(s, name, a.class)
     for _, k in ipairs(sums) do b[k] = b[k] + a[k] end
+    b.crit_damage = add_known(b.crit_damage, a.crit_damage)
     if a.max > b.max then b.max, b.max_ability = a.max, a.max_ability end
     if a.damage > 0 then
       if merging then
@@ -463,6 +488,7 @@ local function add(s, f, live, merging)
       else
         if live then c = copy(c) b.abilities[key] = c end
         c.damage, c.hits, c.max = c.damage + ab.damage, c.hits + ab.hits, math.max(c.max, ab.max)
+        c.crit_damage = add_known(c.crit_damage, ab.crit_damage)
       end
     end
   end
@@ -625,6 +651,9 @@ local function restore_fight(f)
       if a[k] == nil then a[k] = 0 end
       if not whole(a[k]) then return false end
     end
+    -- Older fights kept crit counts without crit damage. With no crit it is zero, otherwise unknown.
+    if a.crit_damage == nil and a.crits == 0 then a.crit_damage = 0 end
+    if a.crit_damage ~= nil and (not whole(a.crit_damage) or a.crit_damage > a.damage) then return false end
     if not whole(a.max) then a.max = 0 end
     if not whole(a.class) then a.class = nil end
     if type(a.max_ability) ~= "string" then a.max_ability = nil end
@@ -635,6 +664,8 @@ local function restore_fight(f)
       if type(label) ~= "string" or type(ab) ~= "table" or not hit_field[ab.kind] or
           not whole(ab.damage) or not whole(ab.hits) or not whole(ab.max) then return false end
       if type(ab.name) ~= "string" then ab.name = label end
+      if ab.crit_damage == nil and a.crits == 0 then ab.crit_damage = 0 end
+      if ab.crit_damage ~= nil and (not whole(ab.crit_damage) or ab.crit_damage > ab.damage) then return false end
       local field = hit_field[ab.kind]
       if legacy then
         a[field] = a[field] + ab.hits

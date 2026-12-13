@@ -454,10 +454,17 @@ local function table_(id, x, y, w, h, s, rows, cols, opts)
     local on = opts.selected and opts.selected(r)
     if i % 2 == 0 then ui.DrawRectFilled(x + 2 * s, y0, x + w - 2 * s, y1, C.ink[1], C.ink[2], C.ink[3], 0.025, 4 * s) end
     if opts.bar then
-      local frac, col = opts.bar(r)
+      -- part: the share of the bar drawn at its end in partCol (an ability's critical damage)
+      local frac, col, part, partCol = opts.bar(r)
       if frac and frac > 0 then
-        ui.DrawRectGradient(x + 2 * s, y0 + 2 * s, x + 2 * s + (w - 4 * s) * math.min(1, frac), y1 - 2 * s,
+        local bx1 = x + 2 * s + (w - 4 * s) * math.min(1, frac)
+        ui.DrawRectGradient(x + 2 * s, y0 + 2 * s, bx1, y1 - 2 * s,
           col[1], col[2], col[3], 0.22, col[1], col[2], col[3], 0.10)
+        if part and part > 0 and partCol then
+          local px0 = bx1 - (bx1 - x - 2 * s) * math.min(1, part)
+          ui.DrawRectGradient(px0, y0 + 2 * s, bx1, y1 - 2 * s,
+            partCol[1], partCol[2], partCol[3], 0.34, partCol[1], partCol[2], partCol[3], 0.16)
+        end
       end
     end
     if on then
@@ -676,6 +683,79 @@ local function refreshAbilities()
 end
 
 local KINDS = { melee = "Melee", spell = "Direct", dot = "DoT", ds = "Shield" }
+
+-- ---------------------------------------------------------------- the details: crits
+
+local UNKNOWN = "-"
+local CRIT_TILE_H, CRIT_SPLIT_H, CRIT_GAP = 50, 22, 6
+local CRIT_BLOCK_H = CRIT_TILE_H + CRIT_GAP + CRIT_SPLIT_H + CRIT_GAP
+local MIN_TABLE_H = 72 -- the header and two rows (table_) stay; below that the crit block gives way first
+
+-- One player's crit figures: nil fields are unknown (a fight saved before crit damage was kept).
+local function critFacts(r)
+  local crits = (r.melee_crits or 0) + (r.spell_crits or 0)
+  local hits = (r.melee_hits or 0) + (r.spell_hits or 0)
+  local cd = r.crit_damage
+  local out = { crits = crits, hits = hits, damage = cd, rate = hits > 0 and crits / hits * 100 or nil }
+  if cd and r.damage > 0 then out.share = cd / r.damage * 100 end
+  if cd and crits > 0 then
+    out.avg = cd / crits
+    local normalHits = hits - crits
+    local normal = (r.crit_able_damage or 0) - cd
+    if normalHits > 0 and normal > 0 then out.ratio = out.avg / (normal / normalHits) end
+  end
+  return out
+end
+
+local function critTile(x0, y0, x1, s, caption, value, sub, valueCol)
+  ui.DrawRectFilled(x0, y0, x1, y0 + CRIT_TILE_H * s, C.ink[1], C.ink[2], C.ink[3], 0.03, 6 * s)
+  ui.DrawRect(x0, y0, x1, y0 + CRIT_TILE_H * s, C.ink[1], C.ink[2], C.ink[3], 0.08, 6 * s, 1)
+  local inner = x1 - x0 - 16 * s
+  T.Text(x0 + 8 * s, y0 + 5 * s, T.Fit(caption, inner, T.font.tiny), C.faint, T.font.tiny)
+  T.Text(x0 + 8 * s, y0 + 16 * s, T.Fit(value, inner, T.font.normal), valueCol or C.text, T.font.normal)
+  if sub then T.Text(x0 + 8 * s, y0 + 34 * s, T.Fit(sub, inner, T.font.tiny), C.muted, T.font.tiny) end
+end
+
+-- Three tiles (crit damage, crit rate, average crit) and the damage split into normal and critical.
+local function critBlock(x, y, w, s, r)
+  local c = critFacts(r)
+  local gap = CRIT_GAP * s
+  local tw = (w - 2 * gap) / 3
+  local known = c.damage ~= nil
+  critTile(x, y, x + tw, s, "CRIT DAMAGE", known and fmt(c.damage) or UNKNOWN,
+    c.share and (string.format("%.1f%%", c.share) .. " of damage") or "not kept for older fights", C.gold)
+  critTile(x + tw + gap, y, x + 2 * tw + gap, s, "CRIT RATE", c.rate and string.format("%.1f%%", c.rate) or UNKNOWN,
+    c.hits > 0 and (T.Thousands(c.crits) .. " of " .. T.Thousands(c.hits) .. " hits") or "no melee or direct hits")
+  critTile(x + 2 * tw + 2 * gap, y, x + w, s, "AVG CRIT", c.avg and fmt(c.avg) or UNKNOWN,
+    c.ratio and string.format("x%.1f a normal hit", c.ratio) or nil)
+  -- the split bar
+  local by = y + (CRIT_TILE_H + CRIT_GAP) * s
+  local normal = known and r.damage - c.damage or nil
+  T.Text(x, by, known and ("Normal " .. T.Thousands(normal)) or "Normal and critical", C.muted, T.font.tiny)
+  if known then T.Text(x + w, by, "Critical " .. T.Thousands(c.damage), C.gold, T.font.tiny, "right") end
+  local y0, y1 = by + 13 * s, by + CRIT_SPLIT_H * s
+  ui.DrawRectFilled(x, y0, x + w, y1, C.ink[1], C.ink[2], C.ink[3], 0.05, 4 * s)
+  if known and r.damage > 0 then
+    local split = x + w * (normal / r.damage)
+    fillBar(x, y0, split, y1, C.accent, s, 0.8)
+    fillBar(split, y0, x + w, y1, C.gold, s)
+  end
+end
+
+local function abilityTip(r, duration)
+  local text = string.format("%s\n%s damage in %d hits, %s on average, %s at most\n%.2f DPS over %.2f s",
+    (KINDS[r.kind] or "Damage") .. DOT .. r.label, T.Thousands(r.damage), r.hits, fmt(r.avg), T.Thousands(r.max),
+    r.dps, duration)
+  if r.crit_pct then
+    text = text .. string.format("\n%s of this damage was critical (%s)", pct(r.crit_pct), T.Thousands(r.crit_damage))
+  elseif r.kind == "dot" or r.kind == "ds" then
+    text = text .. "\nThe server reports no crits for this kind"
+  else
+    text = text .. "\nCrit damage was not kept for older fights"
+  end
+  return text
+end
+
 local function abilityPanel(x, y, w, h, s, fd)
   local who
   for _, r in ipairs(fd.damage) do if r.name == sel.actor then who = r end end
@@ -692,21 +772,30 @@ local function abilityPanel(x, y, w, h, s, fd)
   local facts = string.format("%s%s%d crits%s%d resists", melee, DOT, who.crits, DOT, who.resists or 0)
   T.Text(x + 20 * s, y + 27 * s, T.Fit(facts, w - 30 * s, T.font.tiny), C.muted, T.font.tiny)
   if ui.IsMouseHoveringRect(x, y, x + w, y + 46 * s) then ui.SetTooltip(damageTip(who, fd.head)) end
+  local tableY = y + 48 * s
+  -- Crits need melee or direct hits to mean anything; a narrow panel keeps its rows instead.
+  local hasHits = (who.melee_hits or 0) + (who.spell_hits or 0) > 0
+  if hasHits and h - 52 * s - CRIT_BLOCK_H * s >= MIN_TABLE_H * s then
+    critBlock(x + 10 * s, tableY, w - 20 * s, s, who)
+    tableY = tableY + CRIT_BLOCK_H * s
+  end
   local ab = cache.abilities
   local topAb = ab[1] and math.max(1, ab[1].damage) or 1
-  table_("##dpsab", x + 4 * s, y + 48 * s, w - 8 * s, h - 52 * s, s, ab, {
+  table_("##dpsab", x + 4 * s, tableY, w - 8 * s, y + h - 4 * s - tableY, s, ab, {
     { "Ability", 0, nil, function(r) return r.label, C.text end },
     { "Damage", 54, "right", function(r) return fmt(r.damage), C.text end },
     { "DPS", 44, "right", function(r) return dps(r.dps) end },
     { "%", 34, "right", function(r) return pct(r.pct) end },
     { "Hits", 38, "right", function(r) return tostring(r.hits) end },
+    { "Crit %", 46, "right", function(r)
+      if r.crit_pct then return pct(r.crit_pct), C.gold end
+      return UNKNOWN, C.faint
+    end },
   }, {
-    bar = function(r) return r.damage / topAb, KIND_COLOR[r.kind] or C.accent end,
-    tip = function(r)
-      return string.format("%s\n%s damage in %d hits, %s on average, %s at most\n%.2f DPS over %.2f s",
-        (KINDS[r.kind] or "Damage") .. DOT .. r.label, T.Thousands(r.damage), r.hits, fmt(r.avg), T.Thousands(r.max),
-        r.dps, fd.head.duration)
+    bar = function(r)
+      return r.damage / topAb, KIND_COLOR[r.kind] or C.accent, r.crit_pct and r.crit_pct / 100, C.gold
     end,
+    tip = function(r) return abilityTip(r, fd.head.duration) end,
     empty = "No damage",
   })
 end

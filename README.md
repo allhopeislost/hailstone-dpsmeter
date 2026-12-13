@@ -46,6 +46,11 @@ Each fight shows its number beside the scope. Use this number for the optional c
 - Inspect damage done and taken, individual abilities, pets, mobs, deaths and kills. Melee accuracy uses melee
   hits and misses alone. Direct hits, DoT ticks, shields, spell and melee crits and your resist notices are separate.
   A missing swing count leaves the percentage blank. A resist notice alone cannot establish total casts.
+- A chosen player shows their **crit damage** and its share of their damage, their **crit rate** over melee and
+  direct hits, the **average crit** against a normal hit, and a bar of normal against critical damage. The ability
+  table's **Crit %** column is the share of that ability's damage that was critical. Only hits paired with a crit
+  notice count, so DoT ticks and damage shields show `-`. Fights saved by older versions with crits show `-` too:
+  they kept the count, not the amount.
 - Hover the graph to see the five-second average for the group and top five players. Long fights keep up to
   900 recent seconds, moving forward in chunks. Totals still cover the whole fight. In a combined view,
   click a bar to inspect that fight.

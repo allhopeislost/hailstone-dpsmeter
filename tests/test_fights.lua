@@ -198,6 +198,59 @@ case("fights: critical banners pair once with the following hit, including opene
   eq(F.current.actors.Me.spell_crits, 0, "zone transitions clear pending messages")
 end)
 
+case("fights: crit damage per player and ability, unknown for older saved fights", function()
+  local F = fights.new()
+  feed(F, 0, "You deliver a critical blast! (300)")
+  feed(F, 10, "You hit a gnoll for 300 points of non-melee damage. (Ignite)")
+  feed(F, 20, "You hit a gnoll for 100 points of non-melee damage. (Ignite)")
+  feed(F, 30, "Me scores a critical hit! (40)")
+  feed(F, 40, "You slash a gnoll for 40 points of damage.")
+  feed(F, 50, "You slash a gnoll for 20 points of damage.")
+  feed(F, 60, "a gnoll has taken 50 damage from your Pyre.")
+  feed(F, 70, "Soandso`s warder scores a critical hit! (30)")
+  feed(F, 80, "Soandso`s warder bites a gnoll for 30 points of damage.")
+  local a = F.current.actors.Me
+  eq(a.crit_damage, 340) eq(a.damage, 510)
+  local row = fights.ranked(F.current)[1]
+  eq(row.name, "Me") eq(row.crit_damage, 340) eq(row.crit_able_damage, 460, "the DoT cannot crit")
+  local by = {}
+  for _, ab in ipairs(fights.abilities(F.current, "Me")) do by[ab.name] = ab end
+  eq(by.Ignite.crit_damage, 300) eq(by.Ignite.crit_pct, 75)
+  eq(by.Slash.crit_pct, 40 / 60 * 100)
+  eq(by.Pyre.crit_pct, nil, "DoT ticks never report a crit")
+  eq(F.current.actors.Soandso.crit_damage, 30, "a pet's crit counts for its owner")
+  for _, ab in ipairs(fights.abilities(F.current, "Soandso")) do eq(ab.crit_pct, 100, ab.name) end
+  fights.finish(F)
+  eq(fights.session(F).actors.Me.crit_damage, 340)
+
+  -- A fight saved before crit damage was kept: zero without crits, unknown with them.
+  local function old(crits)
+    return { id = 1, total = 100, duration = 10, actors = { Old = { damage = 100, crits = crits, hits = 1,
+      melee_hits = 1, abilities = { Hit = { kind = "melee", damage = 100, hits = 1, max = 100 } } } }, mobs = {} }
+  end
+  local G = fights.new()
+  fights.restore(G, { old(1) })
+  eq(G.history[1].actors.Old.crit_damage, nil)
+  eq(fights.abilities(G.history[1], "Old")[1].crit_pct, nil)
+  local merged = fights.session(G)
+  eq(merged.actors.Old.crit_damage, nil, "a sum with an unknown part stays unknown")
+  feed(G, 100, "You slash a gnoll for 20 points of damage.")
+  eq(fights.session(G).actors.Me.crit_damage, 0, "the live fight is known on its own")
+  local H = fights.new()
+  fights.restore(H, { old(0) })
+  eq(H.history[1].actors.Old.crit_damage, 0)
+  eq(fights.abilities(H.history[1], "Old")[1].crit_pct, 0)
+  local bad = old(1)
+  bad.actors.Old.crit_damage = 1.5
+  local B = fights.new()
+  fights.restore(B, { bad })
+  eq(#B.history, 0, "a damaged crit amount rejects the record")
+  bad = old(1)
+  bad.actors.Old.abilities.Hit.crit_damage = 200
+  fights.restore(B, { bad })
+  eq(#B.history, 0, "crit damage above the damage rejects the record")
+end)
+
 case("fights: melee-only accuracy and distinct ability types including resisted casts", function()
   local F = fights.new()
   feed(F, 0, "Your target resisted the Cold spell.")

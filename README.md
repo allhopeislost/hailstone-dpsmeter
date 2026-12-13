@@ -49,7 +49,9 @@ Each fight shows its number beside the scope. Use this number for the optional c
 - A chosen player shows their **crit damage** and its share of their damage, their **crit rate** over melee and
   direct hits, the **average crit** against a normal hit, and a bar of normal against critical damage. The ability
   table's **Crit %** column is the share of that ability's damage that was critical. Only hits paired with a crit
-  notice count, so DoT ticks and damage shields show `-`. Fights saved by older versions with crits show `-` too:
+  notice count, so DoT ticks and damage shields show `-`. Triune shows DoT ticks as named spell hits and
+  announces their crits, and puts the spell name after a critical blast; both pair, so those ticks get a
+  Crit %. Fights saved by older versions with crits show `-` too:
   they kept the count, not the amount.
 - Hover the graph to see the five-second average for the group and top five players. Long fights keep up to
   900 recent seconds, moving forward in chunks. Totals still cover the whole fight. In a combined view,

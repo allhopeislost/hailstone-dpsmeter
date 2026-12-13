@@ -249,6 +249,19 @@ case("fights: crit damage per player and ability, unknown for older saved fights
   bad.actors.Old.abilities.Hit.crit_damage = 200
   fights.restore(B, { bad })
   eq(#B.history, 0, "crit damage above the damage rejects the record")
+
+  -- Triune / NMS: a named blast and a critical DoT tick pair with their named hits.
+  local N = fights.new()
+  feed(N, 0, "You deliver a critical blast! (500) (Lava Bolt)")
+  feed(N, 10, "Me hit a gnoll for 500 points of non-melee damage. (Lava Bolt)")
+  feed(N, 20, "Your arcane affliction tears through a gnoll with critical force! (60) (Asp)")
+  feed(N, 30, "Me hit a gnoll for 60 points of non-melee damage. (Asp)")
+  feed(N, 40, "Me hit a gnoll for 30 points of non-melee damage. (Asp)")
+  local n = N.current.actors.Me
+  eq(n.spell_crits, 2) eq(n.crit_damage, 560)
+  local asp
+  for _, ab in ipairs(fights.abilities(N.current, "Me")) do if ab.name == "Asp" then asp = ab end end
+  eq(asp.crit_pct, 60 / 90 * 100)
 end)
 
 case("fights: melee-only accuracy and distinct ability types including resisted casts", function()

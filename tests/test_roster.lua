@@ -40,6 +40,29 @@ case("roster: player, group, mercenaries, named pets and outsiders", function()
   eq(r:classify("Absent").reason, "unknown")
 end)
 
+case("roster: temporary pets named for a known player count for that player", function()
+  local r = fixture({
+    { id = 15, name = "Stranger" },
+    { id = 30, npc = true, name = "Sage`s_Animated_Corpse000" },
+    { id = 31, npc = true, name = "Sage`s_Animated_Corpse001" },
+    { id = 32, npc = true, name = "Bard`s_Swarm_of_Decay00" },
+    { id = 33, npc = true, name = "Stranger`s_Doppelganger00" },
+    { id = 34, npc = true, name = "Tunare`s_Chosen00" },
+    { id = 35, npc = true, name = "Sage's_Challenge" },
+  })
+  r:tick(0, me, "group")
+  eq(r:classify("Sage`s Animated Corpse").side, "friend", "several of one name are still one pet name")
+  eq(r:classify("Sage`s Animated Corpse").owner, "Sage")
+  eq(r:classify("Bard`s Swarm of Decay").owner, "Bard")
+  eq(r:classify("Stranger`s Doppelganger").reason, "scope", "an outsider's pet is not an enemy")
+  eq(r:classify("Tunare`s Chosen").side, "enemy", "no player of that name")
+  eq(r:classify("Sage's Challenge").side, "enemy", "an apostrophe is not a built name")
+  eq(r:classify("Sage`s Doppelganger").owner, "Sage", "summoned since the last scan")
+  eq(r:classify("Absent`s Doppelganger").reason, "unknown")
+  r:tick(1, me, "everyone")
+  eq(r:classify("Stranger`s Doppelganger").owner, "Stranger")
+end)
+
 case("roster: raid names and owner ids survive missing spawns, only while in the raid", function()
   local raid = { active = true, name = { "Sage", "Mage" }, spawn_id = { 11, 22 }, class = { 8, 13 },
     pet_spawn_id = { 9, 23 }, group = { 1, 2 } }

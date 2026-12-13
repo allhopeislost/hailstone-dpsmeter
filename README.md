@@ -76,7 +76,9 @@ unpaired crit notices and unreadable damage lines here. These counters only see 
   retain their labels. Casting and crit notices add no damage. A crit is matched once to a subsequent hit from
   the same source with the same type and amount within one second.
 - By default pets count toward their owners. The meter uses explicit ownership, roster and spawn IDs and
-  recognisable pet, swarm pet and warder names with a known owner. Triune's `(Owner: <name>)` and trailing
+  recognisable pet, swarm pet and warder names with a known owner. A temporary pet the server names for a known
+  player with a backtick (``Soandso`s Animated Corpse`` from Wake the Dead or Army of the Dead, a doppelganger, a
+  swarm named for its spell) counts for that player too. Triune's `(Owner: <name>)` and trailing
   `(spell name)` are supported. On Triune, Spellhold can block pet procs. `#petcmd spellhold off all` allows them.
 - A numeric shield message can belong to you or your pet. The meter credits your row when the message does
   not distinguish them. Anonymous incoming spells appear under an unknown source. A named and an anonymous

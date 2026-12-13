@@ -10,7 +10,8 @@
 --   DoTs    9072  YOUR_HIT_DOT        "%1 has taken %2 damage from your %3."
 --           13327 OTHER_HIT_DOT       "%1 has taken %2 damage from %3 by %4."
 --           12954 YOU_TAKE_DOT        "You have taken %1 damage from %2 by %3"
---   crits   1023 CRITICAL_HIT, 1021 CRIPPLING_BLOW, 1024 DEADLY_STRIKE, 428 YOU_CRIT_BLAST, 1040 OTHER_CRIT_BLAST
+--   crits   1023 CRITICAL_HIT, 1021 CRIPPLING_BLOW, 1024 DEADLY_STRIKE, 428 YOU_CRIT_BLAST, 1040 OTHER_CRIT_BLAST;
+--           Triune / NMS: a blast with the spell name after it, and their own critical DoT lines (CRITS below)
 --   deaths  12113 "You have slain %1!", 12114 "%1 has been slain by %2!", 12107 "You have been slain by %1!"
 --
 -- Every event names its actors as the line does, except the player, who is parse.ME ("You", "YOU", "yourself").
@@ -130,13 +131,25 @@ local SPELLS = {
   { "^(.+) hit (.+) for ([%d,]+) points? of non%-melee damage%. %((.+)%)$", spell },
   { "^(.+) hit (.+) for ([%d,]+) points? of non%-melee damage%.$", spell },
 }
+-- Triune and NMS add the spell name after a blast's amount: "You deliver a critical blast! (3514) (Lava Bolt)".
+local function blast(src, n, rest)
+  if rest ~= "" and not rest:match("^ %(.+%)$") then return nil end
+  return { kind = "crit", src = src, amount = num(n), what = "blast" }
+end
+
+-- Triune and NMS also announce a critical DoT tick in words of their own, one pair per resist type
+-- (zone/effects.cpp GetActDoTDamage). The tick itself comes as a named non-melee hit, so it pairs as a blast.
+local AFFLICTIONS = { fiery = true, freezing = true, toxic = true, vile = true, arcane = true }
+local function affliction(src, kind, n)
+  if not AFFLICTIONS[kind] then return nil end
+  return { kind = "crit", src = src, amount = num(n), what = "blast" }
+end
+
 local CRITS = {
-  { "^You deliver a critical blast! %(([%d,]+)%)$", function(n)
-    return { kind = "crit", src = parse.ME, amount = num(n), what = "blast" }
-  end },
-  { "^(.+) delivers a critical blast! %(([%d,]+)%)$", function(s, n)
-    return { kind = "crit", src = who(s), amount = num(n), what = "blast" }
-  end },
+  { "^You deliver a critical blast! %(([%d,]+)%)(.*)$", function(n, rest) return blast(parse.ME, n, rest) end },
+  { "^(.+) delivers a critical blast! %(([%d,]+)%)(.*)$", function(s, n, rest) return blast(who(s), n, rest) end },
+  { "^Your (%a+) affliction .+! %(([%d,]+)%) %(.+%)$", function(k, n) return affliction(parse.ME, k, n) end },
+  { "^(.-)'s (%a+) affliction .+! %(([%d,]+)%) %(.+%)$", function(s, k, n) return affliction(who(s), k, n) end },
   { "^(.+) scores a critical hit! %(([%d,]+)%)$", function(s, n)
     return { kind = "crit", src = who(s), amount = num(n), what = "melee" }
   end },

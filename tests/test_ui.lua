@@ -46,7 +46,8 @@ local function fixture()
     PushTextWrapPos = noop, PopTextWrapPos = noop, TextColored = noop, Checkbox = noop, SliderInt = noop,
   }
   local row = { name = "Mage", class = 13, damage = 100, value = 100, pct = 100, dps = 1, max = 100,
-    hits = 1, melee_hits = 0, spell_hits = 1, active_dps = 100, participation_dps = 2, crits = 1, spell_crits = 1 }
+    hits = 1, melee_hits = 0, spell_hits = 1, active_dps = 100, participation_dps = 2, crits = 1, spell_crits = 1,
+    crit_damage = 100, crit_able_damage = 100 }
   local function head(id, login)
     return { id = id, login = login, name = "Monster", scope = "group", total = 100, dps = 1, duration = 100,
       when = "12:34", ago = "just now", zone = "Arena", taken = 0, my_damage = 100, my_dps = 1, offset = 60 }
@@ -74,7 +75,9 @@ local function fixture()
         series = series }
     end,
     abilities = function()
-      return { { name = "Spells", kind = "spell", damage = 100, dps = 1, hits = 1, avg = 100, max = 100, pct = 100 } }
+      return { { name = "Spells", kind = "spell", damage = 100, dps = 1, hits = 1, avg = 100, max = 100, pct = 100,
+        crit_damage = 100, crit_pct = 100 }, { name = "Pyre", kind = "dot", damage = 50, dps = 1, hits = 1, avg = 50,
+        max = 50, pct = 50 } }
     end,
     set = function(k, v) data.settings[k] = v end,
     command = function(action, id)
@@ -141,6 +144,9 @@ case("Modern meter and Details use the selected range, actor and fight", functio
   local page = draw(nil, "##dpsdoner1")
   check(page["Unknown direct / proc"] and page["DPS FROM 1:00"], "unknown spell and graph offset")
   check(page.tip and page.tip:find("1 spell crit") and not page.tip:find("100.0%%"), "no false melee accuracy")
+  check(page["CRIT DAMAGE"] and page["CRIT RATE"] and page["AVG CRIT"], "crit tiles for the chosen player")
+  check(page["100.0% of damage"] and page["1 of 1 hits"] and page["Critical 100"], "crit share, rate and split")
+  check(page["CRIT %"] and page["100%"] and page["-"], "crit column, and a dash for a DoT")
   render()
   eq(calls.fight, 1, "unchanged fight stays cached")
   eq(calls.state, 1, "no repeated full state read on a warm draw")
@@ -174,6 +180,9 @@ case("Modern meter and Details use the selected range, actor and fight", functio
   st.fight.graph_omitted = true
   st.list_rev = st.list_rev + 1
   check(draw()["Graph omitted to fit saved history"], "explain missing graph data")
+  draw("##dpstabdone") -- the abilities sit on the Damage done tab
+  check(draw(nil, "##dpsabr1").tip:find("100%% of this damage was critical"), "ability tooltip")
+  check(draw(nil, "##dpsabr2").tip:find("no crits for this kind"), "DoT tooltip")
 end)
 
 if arg[1] == "--bench-ui" then

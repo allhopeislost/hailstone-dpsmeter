@@ -46,6 +46,13 @@ Each fight shows its number beside the scope. Use this number for the optional c
 - Inspect damage done and taken, individual abilities, pets, mobs, deaths and kills. Melee accuracy uses melee
   hits and misses alone. Direct hits, DoT ticks, shields, spell and melee crits and your resist notices are separate.
   A missing swing count leaves the percentage blank. A resist notice alone cannot establish total casts.
+- A chosen player shows their **crit damage** and its share of their damage, their **crit rate** over melee and
+  direct hits, the **average crit** against a normal hit, and a bar of normal against critical damage. The ability
+  table's **Crit %** column is the share of that ability's damage that was critical. Only hits paired with a crit
+  notice count, so DoT ticks and damage shields show `-`. Triune shows DoT ticks as named spell hits and
+  announces their crits, and puts the spell name after a critical blast; both pair, so those ticks get a
+  Crit %. Fights saved by older versions with crits show `-` too:
+  they kept the count, not the amount.
 - Hover the graph to see the five-second average for the group and top five players. Long fights keep up to
   900 recent seconds, moving forward in chunks. Totals still cover the whole fight. In a combined view,
   click a bar to inspect that fight.
@@ -76,7 +83,9 @@ unpaired crit notices and unreadable damage lines here. These counters only see 
   retain their labels. Casting and crit notices add no damage. A crit is matched once to a subsequent hit from
   the same source with the same type and amount within one second.
 - By default pets count toward their owners. The meter uses explicit ownership, roster and spawn IDs and
-  recognisable pet, swarm pet and warder names with a known owner. Triune's `(Owner: <name>)` and trailing
+  recognisable pet, swarm pet and warder names with a known owner. A temporary pet the server names for a known
+  player with a backtick (``Soandso`s Animated Corpse`` from Wake the Dead or Army of the Dead, a doppelganger, a
+  swarm named for its spell) counts for that player too. Triune's `(Owner: <name>)` and trailing
   `(spell name)` are supported. On Triune, Spellhold can block pet procs. `#petcmd spellhold off all` allows them.
 - A numeric shield message can belong to you or your pet. The meter credits your row when the message does
   not distinguish them. Anonymous incoming spells appear under an unknown source. A named and an anonymous

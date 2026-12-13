@@ -41,11 +41,17 @@ local function pet(name, owner)
 end
 
 -- Some servers name a swarm instead of sending an owner id. Do not turn every possessive NPC into a pet.
+local PET_SUFFIXES = { ["pet"] = true, ["warder"] = true, ["swarm pet"] = true }
+-- EQEmu builds a temporary pet's name from its owner's with a backtick: "Soandso`s Animated Corpse" (Wake the
+-- Dead, Army of the Dead), "Soandso`s Doppelganger", or a swarm named for its spell.
+local BUILT_NAME_MARK = "`"
+
 local function named_pet(name, players)
-  local owner, suffix = name:lower():match("^(.-)[`']s (.+)$")
-  if owner and (suffix == "pet" or suffix == "warder" or suffix == "swarm pet") then
-    return pet(name, players[owner])
-  end
+  local owner, mark, suffix = name:lower():match("^(.-)([`'])s (.+)$")
+  if not owner then return end
+  if PET_SUFFIXES[suffix] then return pet(name, players[owner]) end
+  -- Any other suffix counts only behind a known player's name: "Tunare`s Chosen" stays an NPC.
+  if mark == BUILT_NAME_MARK and players[owner] then return pet(name, players[owner]) end
 end
 
 local function raid_snapshot(self)

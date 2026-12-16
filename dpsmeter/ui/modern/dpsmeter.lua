@@ -1253,12 +1253,12 @@ local dialogOptions = {
 }
 
 ui.window("DPS Meter", function()
-  if not eq.InGame() then
+  if not hs.InGame() then
     P, cache, nextRead = nil, nil, 0
     return
   end
   if not P then
-    P = eq.Plugin("dpsmeter")
+    P = hs.Plugin("dpsmeter")
     if not P then return end
     -- The host creates a closure per plugin member lookup. Reuse both hot calls.
     visible, state = P.visible, P.state

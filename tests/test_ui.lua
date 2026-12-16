@@ -93,7 +93,7 @@ local function fixture()
   }
   local env = setmetatable({
     ui = ui, dofile = function() return hud end,
-    eq = { Plugin = function() return plugin end, InGame = function() return true end },
+    hs = { Plugin = function() return plugin end, InGame = function() return true end },
   }, { __index = _G })
   assert(loadfile(root .. "/dpsmeter/ui/modern/dpsmeter.lua", "t", env))()
   local function draw(id, over)

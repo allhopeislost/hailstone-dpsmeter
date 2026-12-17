@@ -3,6 +3,7 @@ local capture = {}
 local categories = {
   { "melee", "Melee" }, { "spell", "Direct / procs" }, { "dot", "DoT ticks" }, { "ds", "Shield" },
   { "incoming", "Taken" }, { "resist", "Resist notices" },
+  { "heal", "Heals" }, { "hot", "HoT ticks" }, { "unreadable_heal", "Unreadable heals" },
   { "unpaired", "Unpaired crit notices" },
   { "outside", "Outside scope" }, { "other_target", "Other target" },
   { "unknown_source", "Unknown source" }, { "unknown_target", "Unknown target" },
@@ -28,6 +29,7 @@ function capture.record(c, ev, ok, reason, direction, paired)
   if ev and (ev.kind == "miss" or ev.kind == "death") then return end
   local key = reason
   if ev and ev.kind == "resist" then key = "resist"
+  elseif ok and ev.kind == "heal" then key = ev.hot and "hot" or "heal"
   elseif ok then key = direction == "incoming" and "incoming" or ev.kind end
   local row = c[key]
   if row then

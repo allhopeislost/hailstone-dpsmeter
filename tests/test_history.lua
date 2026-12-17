@@ -97,6 +97,34 @@ case("history: dense raids lose the oldest graphs on disk before any actor or fi
   eq(fights.session(G).total, 2398896000)
 end)
 
+case("history: four dense series per actor share one budget across saved fights and merges", function()
+  local F, disk, series = fights.new(), nil, {}
+  for i = 1, 900 do series[i] = 0 end
+  local first = fight(F, 3)
+  eq(history.save(F, function(t) disk = t end), 1)
+  for i = 2, 28 do
+    local f = fight(F, i)
+    f.start, f.last = 10000 * i, 10000 * i + 4333
+    local a = f.actors.Aria
+    a.timeline, a.taken_timeline, a.heal_timeline, a.received_timeline = series, series, series, series
+    for j = 2, 54 do f.actors["Member" .. j] = a end
+  end
+  eq(#first.timeline, 5, "the previous cache key remains immutable")
+  eq(F.history[28].graph_omitted, true)
+  eq(#F.history[27].actors.Aria.received_timeline, 0)
+  eq(#F.history[2].actors.Aria.heal_timeline, 900)
+  for i = 28, 3, -1 do fights.remove(F, i) end
+  eq(history.save(F, function(t) disk = t end), 2)
+  local G = fights.new()
+  history.restore(G, disk)
+  eq(G.history[2].graph_omitted, true)
+  eq(#G.history[2].timeline, 0)
+  eq(fights.session(G).total, 10)
+  local merged = assert(fights.merge(F, 2))
+  eq(merged.total, 10) eq(merged.graph_omitted, true)
+  eq(#merged.timeline, 0) eq(#merged.actors.Aria.timeline, 0)
+end)
+
 case("history: memoize completed fights, bound the file, newest first", function()
   local F = fights.new()
   local f = fight(F, 1)

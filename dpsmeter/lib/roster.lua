@@ -16,6 +16,7 @@ function roster:reset()
   self.me, self.scope, self.raid_active = "", "group", false
   self.raid, self.raid_at = nil, -math.huge
   self.player, self.requested, self.scans, self.scanned = nil, nil, 0, -math.huge
+  self.pet_id = 0
   self.names, self.aliases, self.players, self.previous = {}, {}, {}, nil
 end
 
@@ -130,15 +131,19 @@ local function scan(self, now)
 end
 
 function roster:tick(now, p, scope)
+  local pet_id = p and p.pet_id or 0
+  local pet_changed = self.pet_id ~= pet_id
+  self.pet_id = pet_id
   self.player, self.me = p, (p and p.name) or self.me
   -- A cache miss may refresh spawns halfway through classifying a hit. Keep the raid and effective
   -- scope stable for the whole batch so the script can finish the previous segment before a switch.
-  if self.requested ~= scope or now - self.raid_at >= 1000 then
+  if self.requested ~= scope or now - self.raid_at >= 1000 or (pet_changed and scope == "raid") then
     self.requested = scope
     self.raid, self.raid_at = raid_snapshot(self), now
     if scope == "raid" or scope ~= self.scope then return scan(self, now) end
   end
-  if now - self.scanned >= 1000 then scan(self, now) end
+  -- A charmed NPC can turn hostile before the next periodic refresh.
+  if pet_changed or now - self.scanned >= 1000 then scan(self, now) end
 end
 
 function roster:classify(name, now)

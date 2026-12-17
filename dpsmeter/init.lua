@@ -8,14 +8,22 @@ local roster = require('lib.roster').new(mq, hs)
 local history = require('lib.history')
 local report = require('lib.report')
 local capture = require('lib.capture')
+local recap = require('lib.recap')
+local observations = require('lib.observations')
+local charm = require('lib.charm')
+local support = require('lib.support')
 
 local TICK_MS = 50
-local DEFAULTS = { idle = 6, who = "group", merge_pets = true, history = 40, rows = 6, view = "fight", show_rates = true }
-local LIMITS = { idle = { 2, 60 }, history = { 5, 60 }, rows = { 3, 12 } }
+local DEFAULTS = { idle = 6, who = "group", merge_pets = true, history = 40, rows = 6, view = "fight",
+  show_rates = true, metric = "damage", recap_seconds = 15, charm_timer = false }
+local LIMITS = { idle = { 2, 60 }, history = { 5, 60 }, rows = { 3, 12 }, recap_seconds = { 10, 60 } }
+local GRAPHS = { damage = "timeline", taken = "taken_timeline", healing = "heal_timeline", received = "received_timeline" }
+local PAGES = { deaths = true, charm = true, effects = true, support = true, mobs = true }
 local SCOPES = { group = true, raid = true, everyone = true }
 local VIEWS = { fight = true, login = true, session = true } -- session is the original saved-history view
 local function setting(k, value)
   if DEFAULTS[k] == nil or type(value) ~= type(DEFAULTS[k]) then return nil end
+  if k == "metric" and not GRAPHS[value] then return nil end
   if k == "who" and not SCOPES[value] or k == "view" and not VIEWS[value] then return nil end
   local lim = LIMITS[k]
   if lim then return math.max(lim[1], math.min(lim[2], math.floor(value))) end
@@ -33,6 +41,8 @@ local function settings(saved)
 end
 
 local S, F = settings({}), fights.new()
+local C, U = charm.new(mq, hs), support.new()
+local charm_due, metric_request, metric_serial = nil, nil, 0
 local R, counters = rates.new(mq.gettime(), os.time()), capture.new()
 local ctx = { classify = function(n) return roster:classify(n) end }
 local zone, aa_at = 0, -1e9
@@ -42,7 +52,7 @@ local saved_count, save_error, notice, notice_until = 0, nil, nil, 0
 local rev, epoch = 1, tostring(mq.gettime())
 local sessions, state_cache = {}, nil
 
-local function say(text) hs.chat('[DPS Meter] ' .. text, 15) end
+local function say(text) hs.chat('[Combat Meter] ' .. text, 15) end
 local function feedback(ok, message)
   notice, notice_until = message, mq.gettime() + 6000
   rev = rev + 1
@@ -63,6 +73,8 @@ local function clean(s) return (tostring(s or ""):gsub("[^%w_%-]", "_")) end
 
 local function apply()
   fights.configure(F, { idle_ms = S.idle * 1000, max_history = S.history, merge_pets = S.merge_pets })
+  F.recap_seconds = S.recap_seconds
+  charm.configure(C, S.history)
 end
 
 local function read(path)
@@ -76,6 +88,18 @@ end
 
 local function save_due(now, force)
   if not paths then return end
+  if C.dirty then
+    charm_due = charm_due or now + 1500
+    if force or now >= charm_due then
+      local ok, err = pcall(mq.pickle, paths.charms, charm.save(C))
+      if ok then
+        C.dirty, charm_due = false, nil
+      else
+        say("Could not save charm history (" .. tostring(err) .. ")")
+        charm_due = now + 30000
+      end
+    end
+  end
   if settings_dirty and (force or now - settings_dirty >= 1500) then
     settings_dirty = nil
     local ok, err = pcall(mq.pickle, paths.settings, S)
@@ -102,6 +126,7 @@ local function load_all(now)
   if server == "" or char == "" then return end
   if paths and paths.server == server and paths.char == char then return end
   if paths then
+    charm.finish(C, now, "logout")
     finish()
     save_due(now, true)
     R, counters = rates.new(now, os.time()), capture.new()
@@ -111,8 +136,10 @@ local function load_all(now)
   end
   local base = "dpsmeter/" .. clean(server) .. "_" .. clean(char)
   paths = { server = server, char = char, settings = base .. ".lua", fights = base .. "_fights.lua",
-    csv = base .. "_report.csv" }
+    csv = base .. "_report.csv", charms = base .. "_charms.lua" }
   S, F = settings(read(paths.settings)), fights.new()
+  C, U = charm.new(mq, hs, read(paths.charms), S.history), support.new()
+  charm_due, metric_request, metric_serial = nil, nil, 0
   apply()
   history.restore(F, read(paths.fights))
   saved_count = #F.history
@@ -188,6 +215,10 @@ local function head(f)
     scope = f.scope or "legacy", target = f.target, login = f.login == true, offset = f.offset or 0,
     graph_omitted = f.graph_omitted,
     dps = f.total / dur, kills = f.kills, deaths = #(f.deaths or {}), zone = f.zone or "",
+    healing = f.healing, received = f.healing, hps = f.healing and f.healing / dur,
+    healing_partial = f.healing_partial, my_taken = mine and mine.taken or 0,
+    my_healing = f.healing and (mine and mine.healing or 0),
+    my_received = f.healing and (mine and mine.received or 0),
     when = f.wall and os.date("%H:%M", f.wall) or "", ago = ago(f.wall), count = f.count,
     my_damage = mine and mine.damage or 0, my_dps = mine and mine.damage / dur or 0,
   }
@@ -211,9 +242,14 @@ local function view_fight()
   return F.current or F.history[1]
 end
 
+local function graph(f, metric)
+  -- Every credited heal has one recipient. The two directions share the encounter graph.
+  return f[metric == "received" and "heal_timeline" or GRAPHS[metric]] or {}
+end
+
 local function spark(f, n)
   local out = {}
-  local tl = f.timeline or {}
+  local tl = graph(f, S.metric)
   local last = #tl
   if f == F.current then
     last = math.max(last, math.floor((mq.gettime() - f.start) / 1000) + 1 - (f.offset or 0))
@@ -222,24 +258,35 @@ local function spark(f, n)
   return out
 end
 
-hs.ui_function("visible", function() return open or details_open end)
+hs.ui_function("visible", function() return open or details_open or (S.charm_timer and C.active ~= nil) end)
 hs.ui_function("diagnostics", function() return counters.rows end)
+hs.ui_function("charm", function() return charm.summary(C, mq.gettime()) end)
+hs.ui_function("support", function(id)
+  if id == nil then return support.summary(U) end
+  local f = find(tonumber(id))
+  if f then return support.summary(U, f) end
+end)
+hs.ui_function("recaps", function(id) return recap.list(find(tonumber(id) or 0)) end)
 
 hs.ui_function("state", function()
   -- Keep sorting and formatting off unchanged draws. Time affects rates, age and the live sparkline.
   local second = math.floor(mq.gettime() / 1000)
   local old = state_cache
-  if old and old.rev == rev and old.list_rev == F.rev and old.second == second then return old end
+  if old and old.rev == rev and old.list_rev == F.rev and old.second == second and old.charm_rev == C.rev then
+    return old
+  end
   local f = view_fight()
   local out = {
     open = open, details_open = details_open, rev = rev, list_rev = F.rev, me = roster.me,
     fighting = F.current ~= nil, settings = S, rates = rates_view(), epoch = epoch, second = second,
     settings_request = settings_request, raid_available = roster.raid_available, scope = roster.scope,
     target = ctx.target or "", saved = saved_count, error = save_error, notice = notice,
+    metric_request = metric_request, metric_serial = metric_serial,
+    charm_rev = C.rev, charm = charm.current(C, mq.gettime()),
   }
   if f then
     out.fight = head(f)
-    out.rows = fights.ranked(f)
+    out.rows = fights.ranked(f, S.metric)
     while #out.rows > S.rows do table.remove(out.rows) end
     if f.id > 0 then out.spark = spark(f, 40) end
   end
@@ -254,21 +301,32 @@ hs.ui_function("list", function()
   return out
 end)
 
-hs.ui_function("fight", function(id)
+hs.ui_function("fight", function(id, metric)
   local f = find(tonumber(id) or 0)
   if not f then return nil end
+  if not GRAPHS[metric] then metric = "damage" end
   local out = {
     head = head(f), damage = fights.ranked(f, "damage"), taken = fights.ranked(f, "taken"),
-    mobs = fights.mobs(f), timeline = f.timeline or {}, series = {},
+    healing = fights.ranked(f, "healing"), received = fights.ranked(f, "received"),
+    mobs = fights.mobs(f), timeline = graph(f, metric), series = {},
+    tanks = recap.tanks(f), effects = observations.list(f),
   }
   if f.id > 0 then
-    for i = 1, math.min(5, #out.damage) do
-      local a = f.actors[out.damage[i].name]
-      out.series[i] = { name = a.name, class = a.class, timeline = a.timeline or {} }
+    for i = 1, math.min(5, #out[metric]) do
+      local a = f.actors[out[metric][i].name]
+      out.series[i] = { name = a.name, class = a.class, timeline = a[GRAPHS[metric]] or {} }
     end
   end
   return out
 end)
+
+for _, method in ipairs({ "heal_spells", "heal_targets" }) do
+  hs.ui_function(method, function(id, name, by)
+    local f = find(tonumber(id) or 0)
+    if not f or type(name) ~= "string" or (by ~= "healing" and by ~= "received") then return {} end
+    return fights[method](f, name, by)
+  end)
+end
 
 hs.ui_function("abilities", function(id, name)
   local f = find(tonumber(id) or 0)
@@ -297,7 +355,7 @@ local function output()
   return feedback(result, message)
 end
 
-local function command(what, arg)
+local function command(what, arg, index, victim, fight, age)
   if what == "close" then open = false
   elseif what == "details" then details_open = not details_open
   elseif what == "close_details" then details_open = false
@@ -308,7 +366,16 @@ local function command(what, arg)
     if not finish() then return feedback(false, "No fight going on.") end
   elseif what == "clear" then
     fights.clear(F)
+    charm.clear(C)
+    U = support.new()
     history_dirty = 0
+  elseif what == "recap" then
+    local f = find(tonumber(arg) or 0)
+    local death = recap.list(f)[tonumber(index) or 1]
+    if not death or (victim and (death.victim ~= victim or death.fight ~= fight or death.age ~= age)) then
+      return feedback(false, "Choose a recorded death first.")
+    end
+    say(report.recap(death))
   elseif what == "reset_rates" then reset_rates()
   elseif what == "delete" then
     if not fights.remove(F, tonumber(arg) or -1) then return false end
@@ -339,7 +406,7 @@ end
 
 hs.ui_function("set", set)
 hs.ui_function("command", command)
-hs.menu("DPS Meter", "/dps show")
+hs.menu("Combat Meter", "/dps show")
 
 mq.bind('/dps', function(a, arg)
   a = (a or ""):lower()
@@ -351,7 +418,7 @@ mq.bind('/dps', function(a, arg)
     if command("end") then say("fight ended.") end
   elseif a == "clear" then
     command("clear")
-    say("fights cleared.")
+    say("Fights, charm history and support observations cleared.")
   elseif a == "reset" then
     reset_rates()
     say("platinum and AA per hour start again from now.")
@@ -366,11 +433,19 @@ mq.bind('/dps', function(a, arg)
         a == "everyone" and "Counting every player." or "Counting you, your group and pets.")
   elseif VIEWS[a] then
     set("view", a)
+  elseif GRAPHS[a] or PAGES[a] then
+    if GRAPHS[a] then set("metric", a) end
+    metric_request, metric_serial = a, metric_serial + 1
+    details_open, rev = true, rev + 1
+  elseif a == "recap" then
+    local f = view_fight()
+    command("recap", arg or (f and f.id))
   elseif a == "settings" or a == "focus" or a == "unfocus" or a == "merge" or a == "export" or a == "report" then
     command(a, arg)
   else
     say("/dps [show | details | settings | end | clear | rates | reset | group | raid | everyone | " ..
         "fight | login | session | focus | unfocus | merge | report | export]")
+    say("/dps [damage | healing | received | taken | deaths | recap | charm | effects | support | mobs]")
   end
 end)
 
@@ -378,12 +453,15 @@ end)
 
 mq.event('dpsmeter', '#*#', function(line)
   if rates.line(R, line) then return end
+  if support.line(U, line, F.current) then F.rev = F.rev + 1 end
   local ev, problem = parse.line(line)
   if not ev then
     if problem then capture.record(counters, nil, false, problem) end
     return
   end
-  local ok, reason, direction, paired = fights.event(F, ev, mq.gettime(), ctx)
+  local now = mq.gettime()
+  local ok, reason, direction, paired = fights.event(F, ev, now, ctx)
+  charm.event(C, ev, now, ctx, ok, direction)
   capture.record(counters, ev, ok, reason, direction, paired)
 end)
 
@@ -393,6 +471,8 @@ while true do
   local p = hs.player()
   local z = p and p.zone_id or 0
   if z ~= zone then
+    charm.finish(C, now, "zone")
+    support.reset(U)
     finish()
     zone, ctx.target = z, nil
     roster:reset()
@@ -409,7 +489,10 @@ while true do
     aa_at = now
     rates.aa_sample(R, mq.TLO.Me.AAPoints(), mq.TLO.Me.PctAAExp())
   end
+  charm.tick(C, now, p, ctx)
   mq.doevents()
+  observations.tick(F, now, p, mq, hs, roster, recap)
+  if support.tick(U, now, p, hs, F.current) then F.rev = F.rev + 1 end
   if fights.tick(F, mq.gettime()) and not history_dirty then history_dirty = mq.gettime() + 3000 end
   if notice and now >= notice_until then notice, rev = nil, rev + 1 end
   output()

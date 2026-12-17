@@ -1,7 +1,8 @@
-# DPS Meter for Hailstone
+# Combat Meter for Hailstone
 
-A Lua damage meter for the [Hailstone](https://github.com/projecthailstone) EverQuest client.
-See your group's DPS as you play, check what counted and compare fights after a pull.
+Track damage, healing, deaths and charmed pets in the [Hailstone](https://github.com/projecthailstone)
+EverQuest client. Combat Meter is an update to DPS Meter. It keeps the same `dpsmeter` script,
+`/dps` commands, saved window position and fight history.
 
 ## Set up the meter
 
@@ -12,10 +13,12 @@ available even before your first fight.
   timeout. Raid uses the client's raid roster. When no roster is available the meter shows that it is counting
   Group instead. Everyone includes nearby players outside your raid.
 - **Meter** selects **Fight**, **Login** or **History**, the bar limit (3–12, initially 6) and the hourly rates strip.
-  The bar limit only affects the compact display.
+  Choose damage, healing, healing received or damage taken for the compact display.
+- Set the **Death recap** window to 10–60 seconds. The default is 15 seconds. Changes apply to future deaths.
+  Enable the optional floating **Charm** timer here or in the Charm tracker.
 - **History** sets how many finished fights to keep (5–60, initially 40). Lowering it drops the oldest fights.
-  **Reset hourly rates** restarts the platinum and AA counters. **Clear all fights** asks for confirmation and
-  removes the active fight and history.
+  **Reset hourly rates** restarts the platinum and AA counters. **Clear history** asks for confirmation and
+  removes the active fight, fight and charm histories and current support observations.
 
 For a single boss, choose the roster before the pull, target the NPC and press **Focus target**. Changing your
 in-game target leaves the filter in place. **All targets** or zoning releases it. Focus matches the NPC's
@@ -24,12 +27,12 @@ Changing scope, focus or pet credit starts a new segment. It cannot reclassify e
 
 ## Read the numbers
 
-**The meter** opens when the script starts. It shows DPS, elapsed combat time, total damage, a 40-second graph
-for a fight and class-coloured bars with each player's DPS, damage and share. Your own bar is outlined. The
+**The meter** opens when the script starts. It shows the selected rate, elapsed combat time, total, a 40-second
+graph for a fight and class-coloured bars with each player's rate, amount and share. Your own bar is outlined. The
 window grows and shrinks with the number of rows. Drag an empty area to move it or the bottom-right corner
 to scale it. Click a player to inspect their abilities.
 
-| View | Included damage and time |
+| View | Included fights and time |
 |---|---|
 | Fight | Current fight or most recent one. Time runs from first to last counted damage, at least one second. |
 | Login | Retained fights since the script started for this character, including the current fight. Restarting the script starts a new login view. |
@@ -61,8 +64,53 @@ Each fight shows its number beside the scope. Use this number for the optional c
   zone, scope, focus and pet setting. Merged graphs use whole seconds.
 - **Report** prints the selection in your own chat. **Export** replaces the character's local
   `scripts/config/dpsmeter/dpsmeter/<server>_<character>_report.csv` on clients with a config writer.
-  It contains player names, totals, timing, scope and ability rows. Sum only the actor rows for the grand total.
+  It contains player names, totals, timing, scope, abilities, heals by recipient, death summaries and effect
+  coverage. Sum only the actor rows for the grand total.
   No raw chat is exported. Neither action sends a message to another player.
+
+## Healing and damage taken
+
+**Healing** ranks casters. Select one to see the spells and recipients. **Received** ranks recipients and
+shows which spells and healers reached them. Both views show HPS, direct heals, periodic ticks, exceptional
+heals, averages and largest heals. Hover a row for direct and periodic amounts. Critical healing is a share
+of the same total and can include both types. The graph uses the same fight clock as damage. **Taken** ranks incoming
+damage. Its **Defenses** view separates pets from their owners and shows largest hit, peak damage in any
+three-second window and the percentage of observed melee swings that missed.
+
+- Heals count only while a fight is open, including its idle grace period. They do not start or extend fights.
+  Focus requires the recipient to have participated in the fight. The roster filter applies to both ends of
+  a heal when the caster is known.
+- The meter records the amounts the server reports. Range, filters and messages visible only to a caster or
+  recipient can leave gaps. Unnamed heals keep an unknown source or spell. An exceptional heal notice needs
+  a matching heal from the same caster for the same amount within one second.
+- Overhealing cannot be calculated from the restored HP alone. Older fights without healing data are marked
+  as unavailable. A combined view including them shows partial healing over the full selected time.
+
+## Death recap, effects and support
+
+Use **Death Recap** to select a death, see the killer, review damage and healing in order and find the last
+heal. The HP graph uses actual samples. Buff gains and fades require consecutive visible snapshots. A local
+summary is available from the selection or with `/dps recap`. The meter keeps up to 256 recent events per
+victim and marks shortened recaps. A fight or combined selection keeps up to 96 recaps and 4,096 events.
+
+**Effects** tracks visible DoTs, HoTs, defensive effects, mez, root and charm on you and your current
+target. Each percentage uses the time that character's buff slots were observable. Switching targets or
+losing the buff list interrupts sampling. The script never changes your target to gather data.
+
+**Support** shows your cure notices, dispel and resurrection cast starts, and resurrection experience
+regained. Cast starts cannot confirm success. Damage and healing per mana use your observed mana decreases.
+Recovery between samples, drains, non-healing spells and pet credit can all affect those ratios.
+
+## Charm tracker
+
+Open `/dps charm` to see your current charmed pet, spell, elapsed time and remaining duration when the client
+reports it. The optional floating timer works with the main meter hidden. Tracking begins when the client
+confirms both ownership and a charm effect. A charm can break before the timer expires.
+
+The tracker follows a charm across fights. It records damage dealt and taken from the same scoped events as
+the meter, even with pet credit enabled. Review completed charms by NPC and spell, duration, breaks, DPS and
+the gap from a break or death to the next charm. A surviving NPC losing its owner counts as a break.
+Despawn or ambiguous loss stays unknown. Zoning ends the observation. Only completed records survive a restart.
 
 ## What counts
 
@@ -112,14 +160,16 @@ a minute of time behind it before it shows a rate per hour. Until then the meter
    `scripts/lua/dpsmeter/init.lua`. Hailstone 0.7.4 and older use `scripts/dpsmeter/init.lua`.)
 2. In the game, type `/lua run dpsmeter`. To start it at every login, tick Autorun in the Lua Scripts window, or add
    it to `hailstone.ini` with `scripts.autoload = dpsmeter`.
-3. Hide or show the meter with `/dps`, or choose **Plugins > DPS Meter** from the EQ menu.
+3. Hide or show the meter with `/dps`, or choose **Plugins > Combat Meter** from the EQ menu.
 
 The windows are drawn for the Modern UI.
 
-Settings and fights are kept per server and character under `scripts/config/dpsmeter/`. Previous settings
+Settings, fights and completed charms are kept per server and character under `scripts/config/dpsmeter/`. Previous settings
 and fights load automatically. Old fights have no recorded scope and their unpaired crit notices stay separate.
 **Back up your history before upgrading if you may downgrade.** Older versions cannot read the new compact
-fight records. To fit the 8 MiB file limit, older graphs are omitted before any summaries. The details window
+fight records. Finished fights share a five-million-point graph budget. The oldest graphs go first, with
+totals and recaps retained. Merging with a fight whose graph was omitted keeps the combined totals and leaves
+the graph blank. The 8 MiB file limit can omit additional graphs on disk before any summaries. The details window
 shows the saved count and warns if space runs out. End a fight before stopping the script and let the save finish.
 
 ## Commands
@@ -129,19 +179,24 @@ shows the saved count and warns if space runs out. End a fight before stopping t
 | `/dps`, `/dps show` | Toggle the meter |
 | `/dps details`, `/dps history` | Toggle details |
 | `/dps settings` | Open Settings |
+| `/dps damage`, `/dps taken` | Select damage dealt or taken and open its details |
+| `/dps healing`, `/dps received` | Select healing by caster or recipient and open its details |
+| `/dps deaths`, `/dps recap [id]` | Browse deaths or print the newest recorded death in the chosen view locally |
+| `/dps charm` | Inspect your live timer and completed charms |
+| `/dps effects`, `/dps support`, `/dps mobs` | Inspect effect coverage, personal support or enemies |
 | `/dps group`, `/dps raid`, `/dps everyone` | Choose who counts |
 | `/dps focus`, `/dps unfocus` | Track the targeted NPC or all targets |
 | `/dps fight`, `/dps login`, `/dps session` | Show Fight, Login or History on the meter |
 | `/dps end` | Finish the current fight |
 | `/dps merge [id]` | Immediately merge this finished fight (default newest) with the next older one |
 | `/dps report [id]`, `/dps export [id]` | Report locally or save CSV. Defaults to the meter view. Use 0 for History or -1 for Login |
-| `/dps clear` | Immediately forget all fights |
+| `/dps clear` | Immediately clear fights, charm history and support observations |
 | `/dps rates` | Print platinum and AA totals and hourly rates locally |
 | `/dps reset` | Restart platinum and AA rates only |
 
 ## For server owners
 
-DPS Meter is an ordinary player script, so your `hailstone.cfg` decides whether it runs at all
+Combat Meter is an ordinary player script, so your `hailstone.cfg` decides whether it runs at all
 (`[scripts] player = on` and the capabilities in `player_caps`). It needs `read`, `commands` (for its `/dps`
 command), `events` and `ui`. It never targets, casts, moves or sends chat.
 
@@ -161,7 +216,8 @@ MIT (see `LICENSE`).
 
 ## Development
 
-Run the parser, roster, fight, persistence, report, rates, script and Modern UI tests with Lua 5.5 or 5.4.
+Run the offline parser, roster, fight, healing, recap, charm, support, persistence, report, rates, script
+and Modern UI tests with Lua 5.5 or 5.4.
 
 ```sh
 lua5.5 tests/run.lua

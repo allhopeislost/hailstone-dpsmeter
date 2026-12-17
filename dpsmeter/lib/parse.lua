@@ -10,6 +10,7 @@
 --   DoTs    9072  YOUR_HIT_DOT        "%1 has taken %2 damage from your %3."
 --           13327 OTHER_HIT_DOT       "%1 has taken %2 damage from %3 by %4."
 --           12954 YOU_TAKE_DOT        "You have taken %1 damage from %2 by %3"
+--   healing 9068 / 419 direct, 4600 / 4601 landing, 12976 / 12997 / 12998 HoT, 427 / 1039 exceptional heal
 --   crits   1023 CRITICAL_HIT, 1021 CRIPPLING_BLOW, 1024 DEADLY_STRIKE, 428 YOU_CRIT_BLAST, 1040 OTHER_CRIT_BLAST;
 --           Triune / NMS: a blast with the spell name after it, and their own critical DoT lines (CRITS below)
 --   deaths  12113 "You have slain %1!", 12114 "%1 has been slain by %2!", 12107 "You have been slain by %1!"
@@ -94,6 +95,56 @@ local function incoming(n)
   return { kind = "spell", unknown = true, src = "Unknown spell source", dst = parse.ME, amount = num(n) }
 end
 
+-- A chat hook has no message colour. Require the complete sentence, including its units and punctuation,
+-- and reject speaker prefixes as game::spell_text_hit_report does.
+local function heal_name(s)
+  return s and s ~= "" and not s:find('[,":%c]') and not s:find("^ ") and not s:find(" $") and
+    not s:find(" says") and not s:find(" tells") and not s:find(" shouts") and not s:find(" auctions") and
+    not s:find(" whispers")
+end
+
+local function heal(src, dst, n, ability, hot)
+  local amount = num(n)
+  if not amount or not heal_name(dst) then return end
+  local caster, owner
+  if src then
+    caster, owner = src:match("^(.+) %(Owner: (.+)%)$")
+    caster = caster or src
+    if not heal_name(caster) or (owner and not heal_name(owner)) then return end
+    caster = who(caster)
+    if dst == "himself" or dst == "herself" or dst == "itself" then dst = caster end
+  end
+  return { kind = "heal", src = caster or "Unknown healer", unknown = not caster, owner = owner and who(owner),
+    dst = who(dst), amount = amount, ability = ability or "Unknown heal", hot = hot }
+end
+
+local function parse_heal(text)
+  if text:find("%c") then return end
+  -- Only these three HoT reports actually say that the amount is periodic.
+  local n, spell_name = text:match("^You have been healed for ([%d,]+) hit points? by your (.+)%.$")
+  if n then return heal("You", "you", n, spell_name, true) end
+  local target, amount, sp = text:match("^You have healed (.+) for ([%d,]+) hit points? with your (.+)%.$")
+  if target then return heal("You", target, amount, sp, true) end
+  local caster, value, effect = text:match("^(.+) healed you for ([%d,]+) hit points? by (.+)%.$")
+  if caster then return heal(caster, "you", value, effect, true) end
+
+  -- Generic reports may append a parenthesised spell, including its own rank in parentheses.
+  if text:sub(-1) == ")" then
+    local sentence, label = text:match("^(.*%.) (%b())$")
+    if not sentence or #label <= 2 or label:sub(2, 2) == " " or label:sub(-2, -2) == " " then return end
+    text, spell_name = sentence, label:sub(2, -2)
+  end
+  text = text:gsub(" of damage%.$", ".")
+  local pair, points = text:match("^(.+) for ([%d,]+) points?%.$")
+  if not pair then return end
+  if pair == "You have been healed" or (pair:find(" You have been healed$") and heal_name(pair)) then
+    return heal(nil, "you", points, spell_name)
+  end
+  local s, t = pair:match("^(.+) has healed (.+)$")
+  if not s then s, t = pair:match("^(.+) have healed (.+)$") end
+  if s and not s:find(" healed ") and not t:find(" healed ") then return heal(s, t, points, spell_name) end
+end
+
 -- Each rule: a Lua pattern and what to make of its captures. Tried in order; the first match wins, so the specific
 -- shapes come before the melee one (434 also ends "for %2 points of damage.").
 local NOTICES = {
@@ -101,7 +152,10 @@ local NOTICES = {
     return { kind = "resist", src = parse.ME, ability = sp }
   end },
   { "^You have slain (.+)!$", function(v) return { kind = "death", victim = v, killer = parse.ME } end },
-  { "^You have been slain by (.+)!$", function(k) return { kind = "death", victim = parse.ME, killer = who(k) } end },
+  { "^You have been slain by (.+)!$", function(k)
+    if k == "an unseen hand" then k = nil end
+    return { kind = "death", victim = parse.ME, killer = k and who(k) }
+  end },
   { "^(.+) has been slain by (.+)!$", function(v, k)
     if k == "an unseen hand" then k = nil end
     return { kind = "death", victim = who(v), killer = k and who(k) }
@@ -146,6 +200,12 @@ local function affliction(src, kind, n)
 end
 
 local CRITS = {
+  { "^You perform an exceptional heal! %(([%d,]+)%)$", function(n)
+    return { kind = "crit", src = parse.ME, what = "heal", amount = num(n) }
+  end },
+  { "^(.+) performs an exceptional heal! %(([%d,]+)%)$", function(s, n)
+    if heal_name(s) then return { kind = "crit", src = who(s), what = "heal", amount = num(n) } end
+  end },
   { "^You deliver a critical blast! %(([%d,]+)%)(.*)$", function(n, rest) return blast(parse.ME, n, rest) end },
   { "^(.+) delivers a critical blast! %(([%d,]+)%)(.*)$", function(s, n, rest) return blast(who(s), n, rest) end },
   { "^Your (%a+) affliction .+! %(([%d,]+)%) %(.+%)$", function(k, n) return affliction(parse.ME, k, n) end },
@@ -183,6 +243,13 @@ end
 
 function parse.line(text)
   if type(text) ~= "string" or text == "" then return nil end
+  if text:find(" healed ", 1, true) and (text:find(" has healed ", 1, true) or
+      text:find(" have healed ", 1, true) or text:find(" been healed ", 1, true) or
+      text:find(" healed you for ", 1, true)) then
+    local ev = parse_heal(text)
+    if ev then return ev end
+    if text:sub(-1) ~= "'" and text:find(" for [%d,]+ ") then return nil, "unreadable_heal" end
+  end
   for _, r in ipairs(rules(text)) do
     local a, b, c, d = text:match(r[1])
     if a then

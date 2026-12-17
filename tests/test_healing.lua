@@ -73,7 +73,7 @@ case("healing: rank either direction and inspect spells, recipients and casters"
   eq(r[1].value, 210) eq(r[1].avg, 52.5) eq(r[1].pct, 210 / 340 * 100)
   eq(r[1].hps, 52.5) eq(r[1].active_hps, 70)
   eq(r[1].hits, 4) eq(r[1].crits, 1) eq(r[1].hot_ticks, 2)
-  eq(r[1].direct_amount, 160) eq(r[1].hot_amount, 50) eq(r[1].crit_amount, 80)
+  eq(r[1].other_amount, 160) eq(r[1].hot_amount, 50) eq(r[1].crit_amount, 80)
   eq(r[1].max, 80) eq(r[1].max_ability, "Restore") eq(r[2].crits, 1)
   local spells = fights.heal_spells(f, "Me", "healing")
   eq(spells[1].name, "Restore") eq(spells[1].hits, 2) eq(spells[1].crits, 1)
@@ -87,7 +87,7 @@ case("healing: rank either direction and inspect spells, recipients and casters"
   eq(from[1].name, "Me") eq(from[1].value, 180) eq(from[2].name, "Medic")
   local incoming = fights.heal_spells(f, "Me", "received")
   eq(#incoming, 1) eq(incoming[1].value, 80) eq(incoming[1].crits, 1)
-  eq(incoming[1].direct_amount, 0) eq(incoming[1].hot_amount, 80) eq(incoming[1].crit_amount, 50)
+  eq(incoming[1].other_amount, 0) eq(incoming[1].hot_amount, 80) eq(incoming[1].crit_amount, 50)
 end)
 
 case("healing: anonymous heals have no invented caster, pet merging leaves recaps on the victim", function()

@@ -71,7 +71,7 @@ local function fixture()
   local calls = { state = 0, fight = 0, diagnostics = 0, spells = 0, targets = 0, recaps = 0, charm = 0 }
   local function heal(name)
     return { name = name, value = 240, pct = 100, hps = 2.4, active_hps = 24, hits = 3, avg = 80, max = 110,
-      max_ability = "Test heal", crits = 1, hot_ticks = 2, direct_amount = 160, hot_amount = 80, crit_amount = 120 }
+      max_ability = "Test heal", crits = 1, hot_ticks = 2, other_amount = 160, hot_amount = 80, crit_amount = 120 }
   end
   data.healing, data.received = { heal("Healer") }, { heal("Tank") }
   data.taken = { { name = "Tank", class = 1, taken = 180, value = 180, dps = 0, pct = 100 } }
@@ -94,7 +94,7 @@ local function fixture()
   local plugin = {
     visible = function() return data.open or data.details_open or (data.settings.charm_timer and data.charm ~= nil) end,
     state = function() calls.state = calls.state + 1 return data end,
-    list = function() return list end,
+    list = function() return { table.unpack(list) } end, -- the real bridge returns a snapshot
     fight = function(id, metric)
       calls.id, calls.fight, calls.metric = id, calls.fight + 1, metric
       local hd = head(id, true)
@@ -155,13 +155,13 @@ local function fixture()
     hs = { Plugin = function() return plugin end, InGame = function() return true end },
   }, { __index = _G })
   assert(loadfile(root .. "/dpsmeter/ui/modern/dpsmeter.lua", "t", env))()
-  local function draw(id, over)
-    clock, click, hover, seen = clock + 0.3, id, over, {}
+  local function draw(id, over, dt)
+    clock, click, hover, seen = clock + (dt or 0.3), id, over, {}
     render()
     assert(not click, "control unavailable " .. tostring(click))
     return seen
   end
-  return data, calls, draw, render
+  return data, calls, draw, render, list, head
 end
 
 case("Modern settings are reachable directly, through Details and by command", function()
@@ -195,6 +195,19 @@ case("Modern settings are reachable directly, through Details and by command", f
   draw()
   st.details_open, st.settings_request = true, 2
   check(draw()["Who counts"], "settings command reopens hidden details")
+end)
+
+case("Modern compact selection follows a new pull before the next list refresh", function()
+  local st, calls, draw, _, list, head = fixture()
+  st.open, st.details_open = true, true
+  draw()
+  eq(calls.id, 3)
+  table.insert(list, 1, head(4, true))
+  st.fight, st.list_rev = list[1], st.list_rev + 1
+  draw("##dpsrow1", nil, 0.12)
+  eq(calls.id, 4)
+  draw()
+  eq(calls.id, 4)
 end)
 
 case("Modern meter and Details use the selected range, actor and fight", function()
@@ -258,7 +271,7 @@ case("Modern meter switches datasets, links healing details and keeps received h
   st.rows = st.healing
   local page = draw("##dpsrow1", "##dpsrow1")
   check(page.HPS and page.tip:find("2 HoT ticks"), "compact heal tooltip")
-  check(page.tip:find("Direct 160") and page.tip:find("HoT 80") and page.tip:find("Critical healing 120"))
+  check(page.tip:find("Direct or unspecified 160") and page.tip:find("HoT 80") and page.tip:find("Critical healing 120"))
   page = draw()
   check(page["Combat Meter"] and page["HPS FROM 1:00"] and page["Test heal"], "healing graph and spell")
   eq(calls.metric, "healing")

@@ -301,7 +301,7 @@ local function healTip(r, f)
     r.name .. DOT .. T.Thousands(r.value) .. " healing",
     string.format("%.2f HPS over %.2f s of fighting", r.hps, f.duration),
     string.format("%d heals%s%d HoT ticks%s%d critical", r.hits, DOT, r.hot_ticks, DOT, r.crits),
-    "Direct " .. T.Thousands(r.direct_amount) .. DOT .. "HoT " .. T.Thousands(r.hot_amount),
+    "Direct or unspecified " .. T.Thousands(r.other_amount) .. DOT .. "HoT " .. T.Thousands(r.hot_amount),
     string.format("Critical healing %s (%s of total)", T.Thousands(r.crit_amount),
       pct(100 * r.crit_amount / math.max(1, r.value))),
     "Average " .. fmt(r.avg) .. DOT .. "Largest " .. T.Thousands(r.max)
@@ -1641,7 +1641,12 @@ end
 
 local function refreshList()
   local now = ui.GetTime()
-  if cache.groups and (st.list_rev == cache.rev or now - cache.at < 0.25) then return end
+  if cache.groups then
+    if st.list_rev == cache.rev then return end
+    -- The compact window can select a new pull before the throttled sidebar has seen it.
+    local id = st.fight and st.fight.id
+    if now - cache.at < 0.25 and (not id or id <= 0 or cache.byId[id]) then return end
+  end
   cache.list = P.list() or {}
   cache.groups = { [-1] = summary(-1, "This login"), [0] = summary(0, "History") }
   cache.older, cache.byId = {}, {}

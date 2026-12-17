@@ -54,6 +54,7 @@ end
 
 function charm.clear(c)
   c.history, c.active, c.gap, c.last, c.sample = {}, nil, nil, nil, nil
+  c.closing = nil
   c.dirty, c.rev = true, c.rev + 1
 end
 
@@ -72,7 +73,7 @@ end
 
 function charm.finish(c, now, reason)
   if not reasons[reason] then reason = "unknown" end
-  c.last = nil
+  c.last, c.closing = nil, nil
   if reason == "zone" or reason == "logout" then c.gap, c.sample = nil, nil end
   local row = charm.current(c, now)
   if not row then return end
@@ -112,6 +113,7 @@ local function read_pet(mq, id)
 end
 
 function charm.tick(c, now, p, ctx)
+  c.closing = nil
   if not p or p.in_zone == false then
     if c.active or c.gap or c.last then charm.finish(c, now, p and "zone" or "logout") end
     return
@@ -126,7 +128,10 @@ function charm.tick(c, now, p, ctx)
   if a and (not same(a, s) or s.corpse or owner == 0 or s.owner ~= owner) then
     local prior = s
     if id ~= a.id then prior = c.hs.spawn(a.id) end
-    charm.finish(c, now, lost(a, prior))
+    local row = charm.finish(c, now, lost(a, prior))
+    -- The roster can show a corpse or a despawn before the pending chat batch is
+    -- drained. Allow its final hits until the death line or the next tick only.
+    if row.reason == "death" or not prior then c.closing = row end
     a = nil
   end
   if not s or not s.npc or s.corpse or s.mercenary or owner == 0 or s.owner ~= owner then return end
@@ -163,6 +168,7 @@ end
 function charm.event(c, ev, now, ctx, ok, direction)
   local a = c.active
   if ev.kind == "death" then
+    if c.closing and matches(c.closing, ev.victim, nil, ctx) then c.closing = nil end
     if a and matches(a, ev.victim, nil, ctx) then
       charm.finish(c, now, "death")
     elseif c.last and now - c.last <= 1000 and matches(c.history[1], ev.victim, nil, ctx) then
@@ -170,9 +176,12 @@ function charm.event(c, ev, now, ctx, ok, direction)
       c.gap, c.last = c.last, nil
       c.dirty, c.rev = true, c.rev + 1
     end
-  elseif a and ok and ev.amount and ev.amount > 0 then
+  elseif ok and ev.amount and ev.amount > 0 then
+    a = a or c.closing
+    if not a then return end
     if direction == "outgoing" and matches(a, ev.src, ev.owner, ctx) then
       a.damage = a.damage + ev.amount
+      if a == c.closing then a.dps = a.damage / math.max(1, a.duration) end
     elseif direction == "incoming" and matches(a, ev.dst, nil, ctx) then
       a.taken = a.taken + ev.amount
     end

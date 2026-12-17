@@ -105,7 +105,8 @@ function healing.rows(f, by, duration, name, detail)
     end
   end
   for _, r in ipairs(list) do
-    r.direct_amount = r.amount - r.hot_amount
+    -- A generic report may describe a direct heal or a periodic tick.
+    r.other_amount = r.amount - r.hot_amount
     r.value, r.pct, r.hps, r.avg = r.amount, r.amount / total * 100, r.amount / duration, r.amount / r.hits
     if not name then
       local a = f.actors[r.name]

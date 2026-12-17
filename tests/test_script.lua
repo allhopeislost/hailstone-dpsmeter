@@ -318,9 +318,9 @@ case("script: switch metrics, inspect a heal and restore a death from the same p
   saved.cmd("export", "1")
   saved.step(50)
   local csv = saved.files[base .. "_report.csv"]
-  check(csv:find("direct_healing,hot_healing,critical_healing", 1, true))
+  check(csv:find("direct_or_unspecified_healing,hot_healing,critical_healing", 1, true))
   local _, matches = csv:gsub(",30,0,0\r\n", "")
-  eq(matches, 2, "direct healing appears on the healer and spell rows")
+  eq(matches, 2, "generic healing appears on the healer and spell rows")
   saved.cmd("recap", "1")
   check(saved.messages[#saved.messages]:find("Aria slain by A wisp", 1, true))
 end)

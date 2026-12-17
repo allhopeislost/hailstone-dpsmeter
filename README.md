@@ -13,7 +13,7 @@ available even before your first fight.
   timeout. Raid uses the client's raid roster. When no roster is available the meter shows that it is counting
   Group instead. Everyone includes nearby players outside your raid.
 - **Meter** selects **Fight**, **Login** or **History**, the bar limit (3–12, initially 6) and the hourly rates strip.
-  Choose damage, healing, healing received or damage taken for the compact display.
+  The buttons on the compact meter switch between damage, healing, healing received and damage taken.
 - Set the **Death recap** window to 10–60 seconds. The default is 15 seconds. Changes apply to future deaths.
   Enable the optional floating **Charm** timer here or in the Charm tracker.
 - **History** sets how many finished fights to keep (5–60, initially 40). Lowering it drops the oldest fights.
@@ -71,8 +71,9 @@ Each fight shows its number beside the scope. Use this number for the optional c
 ## Healing and damage taken
 
 **Healing** ranks casters. Select one to see the spells and recipients. **Received** ranks recipients and
-shows which spells and healers reached them. Both views show HPS, direct heals, periodic ticks, exceptional
-heals, averages and largest heals. Hover a row for direct and periodic amounts. Critical healing is a share
+shows which spells and healers reached them. Both views show HPS, periodic ticks, exceptional heals, averages
+and largest heals. Hover a row to compare explicit HoT ticks with direct or unspecified healing. Generic
+messages can describe either kind of heal. Critical healing is a share
 of the same total and can include both types. The graph uses the same fight clock as damage. **Taken** ranks incoming
 damage. Its **Defenses** view separates pets from their owners and shows largest hit, peak damage in any
 three-second window and the percentage of observed melee swings that missed.

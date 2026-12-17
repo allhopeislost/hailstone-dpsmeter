@@ -157,6 +157,36 @@ case("charm: distinguish corpse, late death, ID reuse, focus change and zoning",
   eq(charm.summary(h.c, 7500).gap, nil)
 end)
 
+case("charm: include the final combat batch if the pet vanished before its death line", function()
+  for _, corpse in ipairs({ false, true }) do
+    local h, f = host(), fights.new()
+    h.tick(0)
+    h.line(f, 10, "a gnoll bites A wisp for 20 points of damage.")
+    h.p.pet_id = 0
+    if corpse then h.s.corpse = true else h.all[7] = nil end
+    h.tick(2000)
+    h.line(f, 2000, "a gnoll bites A wisp for 10 points of damage.")
+    h.line(f, 2000, "A wisp hits a gnoll for 75 points of damage.")
+    h.line(f, 2000, "a gnoll has been slain by A wisp!")
+    local row = h.c.history[1]
+    eq(row.reason, "death") eq(row.damage, 30) eq(row.dps, 15)
+    eq(row.taken, f.current.taken) eq(row.taken, 75)
+    h.line(f, 2000, "A wisp hits a gnoll for 10 points of damage.")
+    eq(row.taken, 75, "no pet credit after the death line")
+    eq(charm.save(h.c).history[1].taken, 75)
+  end
+end)
+
+case("charm: only the disappearance batch can finish a prior pet's damage", function()
+  local h, f = host(), fights.new()
+  h.tick(0)
+  h.all[7], h.p.pet_id = nil, 0
+  h.tick(100)
+  h.tick(150)
+  h.line(f, 150, "a gnoll (Owner: Caster) hit A wisp for 90 points of non-melee damage. (Shock)")
+  eq(h.c.history[1].damage, 0)
+end)
+
 case("charm: time statistics per NPC and spell, gaps exclude reloads and zoning", function()
   local h = host()
   h.tick(0)

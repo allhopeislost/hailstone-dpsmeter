@@ -53,7 +53,7 @@ function report.csv(f, head)
   local lines = { "row,encounter,start_local,zone,scope,focus,seconds,actor,kind,ability,damage,dps,hits," ..
     "misses,melee_hit_pct,melee_crits,spell_crits,resists,pet_damage,taken,active_dps,participation_dps," ..
     "healing,hps,received,recipient,heal_crits,hot_ticks,largest_heal,death_at_s,killer,last_heal_before_s," ..
-    "coverage_s,observed_s,coverage_pct,peak_taken_3s,failed_swings,direct_healing,hot_healing,critical_healing" }
+    "coverage_s,observed_s,coverage_pct,peak_taken_3s,failed_swings,direct_or_unspecified_healing,hot_healing,critical_healing" }
   local wall = f.wall and os.date("%Y-%m-%d %H:%M:%S", f.wall) or ""
   local function write(kind, name, cols)
     row(lines, kind, head.name, wall, head.zone, head.scope, head.target, head.duration, name,
@@ -61,7 +61,7 @@ function report.csv(f, head)
       cols.spell_crits, cols.resists, cols.pet, cols.taken, cols.active_dps, cols.participation_dps,
       cols.healing, cols.hps, cols.received, cols.recipient, cols.heal_crits, cols.hot_ticks, cols.largest_heal,
       cols.death_at, cols.killer, cols.last_heal, cols.seconds, cols.observed, cols.pct, cols.spike, cols.failed,
-      cols.direct_amount, cols.hot_amount, cols.crit_amount)
+      cols.other_amount, cols.hot_amount, cols.crit_amount)
   end
   local healers = {}
   for _, h in ipairs(fights.ranked(f, "healing")) do healers[h.name] = h end
@@ -73,7 +73,7 @@ function report.csv(f, head)
       local h = healers[a.name]
       if h then
         a.heal_crits, a.hot_ticks, a.largest_heal = h.crits, h.hot_ticks, h.max
-        a.direct_amount, a.hot_amount, a.crit_amount = h.direct_amount, h.hot_amount, h.crit_amount
+        a.other_amount, a.hot_amount, a.crit_amount = h.other_amount, h.hot_amount, h.crit_amount
       end
     else
       a.healing, a.received = nil, nil
@@ -94,7 +94,7 @@ function report.csv(f, head)
         local h = spells[name]
         write("heal", a.name, { kind = "heal", ability = name, healing = h.amount, hits = h.hits,
           hps = h.amount / head.duration, recipient = target.name, heal_crits = h.crits or 0,
-          hot_ticks = h.hot_ticks or 0, largest_heal = h.max, direct_amount = h.amount - (h.hot_amount or 0),
+          hot_ticks = h.hot_ticks or 0, largest_heal = h.max, other_amount = h.amount - (h.hot_amount or 0),
           hot_amount = h.hot_amount or 0, crit_amount = h.crit_amount or 0 })
       end
     end

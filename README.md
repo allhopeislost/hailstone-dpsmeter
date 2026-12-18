@@ -111,6 +111,7 @@ confirms both ownership and a charm effect. A charm can break before the timer e
 The tracker follows a charm across fights. It records damage dealt and taken from the same scoped events as
 the meter, even with pet credit enabled. Review completed charms by NPC and spell, duration, breaks, DPS and
 the gap from a break or death to the next charm. A surviving NPC losing its owner counts as a break.
+If death chat arrives before the pet window updates, the stale pet cannot restart the timer or count twice.
 Despawn or ambiguous loss stays unknown. Zoning ends the observation. Only completed records survive a restart.
 
 ## What counts

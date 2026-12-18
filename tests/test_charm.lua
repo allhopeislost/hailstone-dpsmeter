@@ -157,6 +157,36 @@ case("charm: distinguish corpse, late death, ID reuse, focus change and zoning",
   eq(charm.summary(h.c, 7500).gap, nil)
 end)
 
+case("charm: death chat before a stale pet update closes the charm only once", function()
+  local h, f = host(), fights.new()
+  h.tick(0)
+  h.line(f, 900, "a gnoll has been slain by A wisp!")
+  h.tick(1000)
+  h.tick(1500)
+  check(not h.c.active, "the stale charm buff must not restart the timer")
+  h.s.corpse = true
+  h.tick(2000)
+  eq(#h.c.history, 1)
+  eq(h.c.history[1].reason, "death")
+  eq(h.c.history[1].duration, 0.9)
+  h.s.corpse = false
+  h.s.incarnation = 13
+  h.start(3000)
+  eq(h.c.active.downtime, 2.1, "the gap starts at the first death")
+end)
+
+case("charm: a new incarnation or zone can reuse an ID immediately after death", function()
+  for _, zone in ipairs({ false, true }) do
+    local h = host()
+    h.tick(0)
+    h.line(fights.new(), 900, "a gnoll has been slain by A wisp!")
+    if zone then charm.finish(h.c, 950, "zone") else h.s.incarnation = 13 end
+    h.tick(1000)
+    check(h.c.active ~= nil)
+    eq(h.c.active.incarnation, h.s.incarnation)
+  end
+end)
+
 case("charm: include the final combat batch if the pet vanished before its death line", function()
   for _, corpse in ipairs({ false, true }) do
     local h, f = host(), fights.new()

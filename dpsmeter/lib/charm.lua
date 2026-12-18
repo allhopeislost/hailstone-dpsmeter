@@ -54,7 +54,7 @@ end
 
 function charm.clear(c)
   c.history, c.active, c.gap, c.last, c.sample = {}, nil, nil, nil, nil
-  c.closing = nil
+  c.closing, c.dead = nil, nil
   c.dirty, c.rev = true, c.rev + 1
 end
 
@@ -74,7 +74,7 @@ end
 function charm.finish(c, now, reason)
   if not reasons[reason] then reason = "unknown" end
   c.last, c.closing = nil, nil
-  if reason == "zone" or reason == "logout" then c.gap, c.sample = nil, nil end
+  if reason == "zone" or reason == "logout" then c.gap, c.sample, c.dead = nil, nil, nil end
   local row = charm.current(c, now)
   if not row then return end
   row.reason, row.remaining = reason, nil
@@ -124,6 +124,12 @@ function charm.tick(c, now, p, ctx)
   if c.focus == id and c.sample and now - c.sample < 250 then return end
   c.focus, c.sample = id, now
   local s = id > 0 and c.hs.spawn and c.hs.spawn(id)
+  -- Death chat can arrive before the pet window or spawn updates. Ignore that
+  -- incarnation until the stale live pet disappears, even across several samples.
+  if c.dead then
+    if same(c.dead, s) and not s.corpse and s.owner == owner then return end
+    c.dead = nil
+  end
   local a = c.active
   if a and (not same(a, s) or s.corpse or owner == 0 or s.owner ~= owner) then
     local prior = s
@@ -170,6 +176,7 @@ function charm.event(c, ev, now, ctx, ok, direction)
   if ev.kind == "death" then
     if c.closing and matches(c.closing, ev.victim, nil, ctx) then c.closing = nil end
     if a and matches(a, ev.victim, nil, ctx) then
+      c.dead = { id = a.id, incarnation = a.incarnation }
       charm.finish(c, now, "death")
     elseif c.last and now - c.last <= 1000 and matches(c.history[1], ev.victim, nil, ctx) then
       c.history[1].reason = "death"

@@ -53,8 +53,55 @@ case("parse: Triune spells and pet procs retain spell and ownership", function()
   e = ev("Pet (Owner: You) hit a rat for 1 point of non-melee damage. (Test Proc (Rank II))")
   eq(e.owner, ME) eq(e.amount, 1) eq(e.ability, "Test Proc (Rank II)")
   eq(parse.line("Frost begins to cast a spell."), nil, "a cast is not damage")
-  eq(parse.line("Tripet has healed Frost for 296 points of damage. (Herikol's Soothing)"), nil)
+  e = ev("Tripet has healed Frost for 296 points of damage. (Herikol's Soothing)")
+  eq(e.kind, "heal") eq(e.amount, 296) eq(e.ability, "Herikol's Soothing")
   eq(parse.line("Frost tells you, 'Pet hit a rat for 100 points of non-melee damage. (Test Proc)'"), nil)
+end)
+
+case("parse: direct heals, anonymous landings, HoTs and critical notices", function()
+  local e = ev("You have healed Soandso for 200 points.")
+  eq(e.kind, "heal") eq(e.src, ME) eq(e.dst, "Soandso") eq(e.amount, 200)
+  eq(e.ability, "Unknown heal") eq(e.hot, nil)
+  e = ev("Soandso has healed you for 2,345 points.")
+  eq(e.src, "Soandso") eq(e.dst, ME) eq(e.amount, 2345)
+  e = ev("Soandso has healed herself for 315 points of damage. (Killing Spree)")
+  eq(e.src, "Soandso") eq(e.dst, "Soandso") eq(e.ability, "Killing Spree")
+  e = ev("Frost (Owner: Me) has healed YOU for 1 point of damage. (Ward (Rank II))")
+  eq(e.src, "Frost") eq(e.owner, "Me") eq(e.dst, ME) eq(e.amount, 1) eq(e.ability, "Ward (Rank II)")
+  e = ev("You have been healed for 42 points of damage.")
+  eq(e.unknown, true) eq(e.dst, ME) eq(e.amount, 42) eq(e.hot, nil)
+  e = ev("You feel better. You have been healed for 1 point.")
+  eq(e.src, "Unknown healer") eq(e.amount, 1)
+  e = ev("You have been healed for 65 hit points by your Renewal.")
+  eq(e.hot, true) eq(e.src, ME) eq(e.dst, ME) eq(e.ability, "Renewal")
+  e = ev("You have healed Soandso for 66 hit points with your Renewal.")
+  eq(e.hot, true) eq(e.src, ME) eq(e.dst, "Soandso") eq(e.amount, 66)
+  e = ev("Soandso healed you for 67 hit points by Renewal.")
+  eq(e.hot, true) eq(e.src, "Soandso") eq(e.dst, ME) eq(e.ability, "Renewal")
+  e = ev("You perform an exceptional heal! (1,111)")
+  eq(e.kind, "crit") eq(e.what, "heal") eq(e.src, ME) eq(e.amount, 1111)
+  e = ev("Soandso performs an exceptional heal! (20)")
+  eq(e.kind, "crit") eq(e.what, "heal") eq(e.src, "Soandso") eq(e.amount, 20)
+  eq(ev("You have been slain by an unseen hand!").killer, nil)
+  eq(ev("A healed soldier hits YOU for 20 points of damage.").kind, "melee")
+end)
+
+case("parse: no quoted, malformed or inferred heals", function()
+  for _, line in ipairs({
+    "Someone says, You have healed Me for 90 points.",
+    "Someone tells you, 'You have healed Me for 90 points.'",
+    "Jill has healed Bob says for 50 points of damage.",
+    "Jill has healed Bob for 11,11 points.",
+    "Jill has healed Bob for 12345678901234567890 points of damage.",
+    "You have been healed for 10 hit points.",
+    "You have been healed for 10 points. (Ward) more",
+    "You have been healed for 10 points. (Ward (I)",
+    "You have been healed for 10 points. ()",
+    "You perform an exceptional heal! (bad)",
+    "You begin casting Complete Heal.",
+  }) do eq(parse.line(line), nil, line) end
+  local _, why = parse.line("Jill has healed Bob for 1,2 points.")
+  eq(why, "unreadable_heal")
 end)
 
 case("parse: crits and deaths", function()

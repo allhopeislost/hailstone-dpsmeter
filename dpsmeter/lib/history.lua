@@ -4,8 +4,8 @@ local fights = require('lib.fights')
 local history = {}
 local cache = setmetatable({}, { __mode = "k" })
 local FILE_LIMIT = 8 * 1024 * 1024
-local POINT_LIMIT = 5000000 -- enough for 60 fights of 900 seconds with 90 participants each
 local PREFIX = "DPS1"
+local GRAPHS = { timeline = true, heal_timeline = true, received_timeline = true, taken_timeline = true }
 
 local function record(data, points)
   -- Account for the host's %q escaping, array key and indentation before attempting an oversized write.
@@ -47,7 +47,7 @@ local function pack(f, omit)
       for k, value in pairs(v) do
         if depth > 0 or (k ~= "login" and not (omit and k == "graph_omitted")) then
           put(k, depth + 1)
-          if k == "timeline" and (depth == 0 or depth == 2) then timeline(value) else put(value, depth + 1) end
+          if GRAPHS[k] and (depth == 0 or depth == 2) then timeline(value) else put(value, depth + 1) end
         end
       end
       out[#out + 1] = "}"
@@ -124,7 +124,7 @@ end
 function history.restore(F, saved)
   local list = {}
   -- Bound expansion even when a damaged file contains huge runs of empty seconds.
-  local remaining = POINT_LIMIT
+  local remaining = fights.POINT_LIMIT
   if type(saved) == "table" then
     for _, record in ipairs(saved) do
       if #list >= F.max_history then break end
@@ -152,7 +152,7 @@ local function records(fights_list)
     bytes, points = bytes + e.bytes, points + e.points
   end
   for i = #list, 1, -1 do
-    if bytes <= FILE_LIMIT and points <= POINT_LIMIT then break end
+    if bytes <= FILE_LIMIT and points <= fights.POINT_LIMIT then break end
     local f = fights_list[i]
     local e = cache[f]
     if e.points > 0 then

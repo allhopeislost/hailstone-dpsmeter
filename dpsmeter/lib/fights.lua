@@ -1,6 +1,10 @@
 -- Pure fight bookkeeping. The host supplies a monotonic millisecond clock and a classifier for chat names.
 local parse = require('lib.parse')
-local fights = { TIMELINE_MAX = 900 }
+local healing = require('lib.healing')
+local recap = require('lib.recap')
+local observations = require('lib.observations')
+local support = require('lib.support')
+local fights = { TIMELINE_MAX = 900, POINT_LIMIT = 5000000 }
 
 local hit_field = { melee = "melee_hits", spell = "spell_hits", dot = "dot_ticks", ds = "shield_hits" }
 -- Only these kinds pair with a crit notice (match_crit); DoT ticks and shields never report one.
@@ -28,7 +32,8 @@ local function actor(f, name, class)
   local a = f.actors[name]
   if not a then
     -- crit_damage is kept apart from sums: nil marks a restored fight that predates it (unknown, not zero).
-    a = { name = name, max = 0, abilities = {}, timeline = {}, crit_damage = 0 }
+    a = { name = name, max = 0, abilities = {}, timeline = {}, crit_damage = 0,
+      healing = 0, received = 0, heal_timeline = {}, received_timeline = {}, taken_timeline = {} }
     for _, k in ipairs(sums) do a[k] = 0 end
     f.actors[name] = a
   end
@@ -46,7 +51,8 @@ local function mob(f, name)
 end
 
 local function empty(id)
-  return { id = id, total = 0, taken = 0, kills = 0, deaths = {}, actors = {}, mobs = {}, timeline = {}, offset = 0 }
+  return { id = id, total = 0, taken = 0, healing = 0, kills = 0, deaths = {}, actors = {}, mobs = {},
+    timeline = {}, heal_timeline = {}, taken_timeline = {}, offset = 0 }
 end
 
 local function start(F, now, ctx)
@@ -69,7 +75,14 @@ local function second(f, now)
   if i > fights.TIMELINE_MAX then
     local n = math.max(180, i - fights.TIMELINE_MAX)
     slide(f.timeline, n)
-    for _, a in pairs(f.actors) do slide(a.timeline, n) end
+    slide(f.taken_timeline, n)
+    slide(f.heal_timeline, n)
+    for _, a in pairs(f.actors) do
+      slide(a.timeline, n)
+      slide(a.taken_timeline, n)
+      slide(a.heal_timeline, n)
+      slide(a.received_timeline, n)
+    end
     f.offset, i = f.offset + n, i - n
   end
   return i
@@ -95,8 +108,38 @@ function fights.title(f)
   return best.name, n - 1
 end
 
+local function copy(t)
+  local out = {}
+  for k, v in pairs(t) do out[k] = v end
+  return out
+end
+
+-- One raid member can have four independent graphs. Bound their combined allocation even
+-- when long runs of zeros fit easily on disk. A replacement preserves the history cache's
+-- invariant that a finished fight never changes under its key.
+local function without_graphs(old)
+  local f = copy(old)
+  f.graph_omitted, f.actors = true, {}
+  f.timeline, f.heal_timeline, f.taken_timeline = {}, {}, {}
+  for name, actor_row in pairs(old.actors) do
+    local a = copy(actor_row)
+    a.timeline, a.taken_timeline, a.heal_timeline, a.received_timeline = {}, {}, {}, {}
+    f.actors[name] = a
+  end
+  return f
+end
+
 local function changed_history(F)
   while #F.history > F.max_history do table.remove(F.history) end
+  local remaining = fights.POINT_LIMIT
+  for i, f in ipairs(F.history) do
+    local n = #f.timeline + #f.heal_timeline + #f.taken_timeline
+    for _, a in pairs(f.actors) do
+      n = n + #a.timeline + #a.taken_timeline + #a.heal_timeline + #a.received_timeline
+    end
+    remaining = remaining - n
+    if remaining < 0 and n > 0 then F.history[i] = without_graphs(f) end
+  end
   F.rollups = {}
   F.rev = F.rev + 1
 end
@@ -129,6 +172,7 @@ local function death(F, ev, now, ctx)
   if ours(vi) then
     if ctx.target and not f.actors[credit(F, victim, vi)] then return false, "other_target" end
     f.deaths[#f.deaths + 1] = victim
+    recap.death(F, f, now, victim, name(ev.killer, ctx))
   else
     if ctx.target and victim ~= ctx.target then return false, "other_target" end
     local m = f.mobs[victim]
@@ -160,8 +204,8 @@ end
 -- Crit notices arrive separately, sometimes without a matching hit. Never add the banner amount.
 -- Match the unmerged actor so a pet's crit can't attach to a hit by its owner.
 local function match_crit(F, src, ev, now)
-  if ev.kind ~= "melee" and ev.kind ~= "spell" then return false end
-  local what = ev.kind == "melee" and "melee" or "blast"
+  if ev.kind ~= "melee" and ev.kind ~= "spell" and ev.kind ~= "heal" then return false end
+  local what = ev.kind == "spell" and "blast" or ev.kind
   for i, p in ipairs(F.pending) do
     if p.what == what and p.src == src and p.amount == ev.amount and p.expires >= now then
       table.remove(F.pending, i)
@@ -171,14 +215,41 @@ local function match_crit(F, src, ev, now)
   return false
 end
 
-local function attempt(F, now, field, who, class, target)
+-- Preserve the customary keys unless two different kinds actually share a label.
+local function ability_key(abilities, label, kind)
+  local key = label
+  while abilities[key] and (abilities[key].kind ~= kind or abilities[key].name ~= label) do
+    key = key .. " (" .. kind .. ")"
+  end
+  return key
+end
+
+local function ability(a, label, kind)
+  local key = ability_key(a.abilities, label, kind)
+  local ab = a.abilities[key]
+  if not ab then
+    ab = { name = label, kind = kind, damage = 0, hits = 0, max = 0, crit_damage = 0 }
+    a.abilities[key] = ab
+  end
+  return ab
+end
+
+local function count_attempt(a, field, spell)
+  a[field] = a[field] + 1
+  if spell then
+    local ab = ability(a, spell, "spell")
+    ab.resists = (ab.resists or 0) + 1
+  end
+end
+
+local function attempt(F, now, field, who, class, target, spell)
   local f = F.current
   if not f or (target and (not f.mobs[target] or f.mobs[target].killed)) then
-    enqueue(F.pending, { expires = now + F.idle_ms, field = field, who = who, class = class, target = target })
+    enqueue(F.pending, { expires = now + F.idle_ms, field = field, who = who, class = class, target = target,
+      spell = spell })
     return false, "pending"
   end
-  local a = actor(f, who, class)
-  a[field] = a[field] + 1
+  count_attempt(actor(f, who, class), field, spell)
   F.rev = F.rev + 1
   return true, "counted"
 end
@@ -187,8 +258,7 @@ local function flush_attempts(F, f, target, now)
   for i = #F.pending, 1, -1 do
     local p = F.pending[i]
     if p.field and (not p.target or p.target == target) and p.expires >= now then
-      local a = actor(f, p.who, p.class)
-      a[p.field] = a[p.field] + 1
+      count_attempt(actor(f, p.who, p.class), p.field, p.spell)
       table.remove(F.pending, i)
     end
   end
@@ -217,15 +287,6 @@ local function duplicate(F, ev, src, now)
   return false
 end
 
--- Preserve the customary keys unless two different kinds actually share a label.
-local function ability_key(abilities, label, kind)
-  local key = label
-  while abilities[key] and (abilities[key].kind ~= kind or abilities[key].name ~= label) do
-    key = key .. " (" .. kind .. ")"
-  end
-  return key
-end
-
 local function outgoing_hit(f, a, pet, ev, sec, now, critical)
   local amount, field = ev.amount, hit_field[ev.kind]
   a.damage, a.hits, a[field] = a.damage + amount, a.hits + 1, a[field] + 1
@@ -241,13 +302,7 @@ local function outgoing_hit(f, a, pet, ev, sec, now, critical)
   local key = ev.ability or "?"
   if ev.kind == "melee" then key = key:sub(1, 1):upper() .. key:sub(2) end
   if pet then key = "Pet: " .. key end
-  local label = key
-  key = ability_key(a.abilities, label, ev.kind)
-  local ab = a.abilities[key]
-  if not ab then
-    ab = { name = label, kind = ev.kind, damage = 0, hits = 0, max = 0, crit_damage = 0 }
-    a.abilities[key] = ab
-  end
+  local ab = ability(a, key, ev.kind)
   ab.damage, ab.hits, ab.max = ab.damage + amount, ab.hits + 1, math.max(ab.max, amount)
   if critical then ab.crit_damage = ab.crit_damage + amount end
   bucket(a.timeline, sec, amount)
@@ -256,6 +311,29 @@ local function outgoing_hit(f, a, pet, ev, sec, now, critical)
 end
 
 local anonymous = { side = "enemy" }
+local unknown_healer = { side = "friend" }
+
+-- Healing can land between exchanges or during the idle grace period. It never starts a pull, prolongs
+-- one or moves its damage clock. With focus set, a recipient must already be in the selected encounter.
+local function heal(F, ev, now, ctx, src, si, dst, di)
+  local f = F.current
+  if not f or not ev.amount then return false, "ignored" end
+  if not ours(si) or not ours(di) then return false, rejection(si, di) end
+  local recipient, target_pet = credit(F, dst, di)
+  local caster, pet = credit(F, src, si)
+  local paired = match_crit(F, src, ev, now)
+  if ctx.target and not f.actors[recipient] then return false, "other_target", nil, paired end
+  local a = actor(f, caster, not pet and si.class)
+  local b = actor(f, recipient, not target_pet and di.class)
+  local sec = second(f, now)
+  healing.record(f, a, b, ev, now, paired)
+  bucket(f.heal_timeline, sec, ev.amount)
+  bucket(a.heal_timeline, sec, ev.amount)
+  bucket(b.received_timeline, sec, ev.amount)
+  recap.heal(F, now, dst, src, ev)
+  F.rev = F.rev + 1
+  return true, "counted", "healing", paired, dst
+end
 
 -- A locked target is the canonical NPC name. Never infer it for a line missing the opponent.
 -- Report why a line was skipped for the capture audit; only a counted hit has a direction.
@@ -265,10 +343,10 @@ function fights.event(F, ev, now, ctx)
   if ev.kind == "death" then return death(F, ev, now, ctx) end
   if ev.kind == "resist" then
     if ctx.target then return false, "other_target" end
-    return attempt(F, now, "resists", ctx.me, ctx.classify(ctx.me).class)
+    return attempt(F, now, "resists", ctx.me, ctx.classify(ctx.me).class, nil, ev.ability)
   end
   local src = name(ev.src, ctx)
-  local si = ev.unknown and anonymous or ctx.classify(src)
+  local si = ev.unknown and (ev.kind == "heal" and unknown_healer or anonymous) or ctx.classify(src)
   if ev.owner then
     local owner = name(ev.owner, ctx)
     local oi = ctx.classify(owner)
@@ -276,13 +354,20 @@ function fights.event(F, ev, now, ctx)
   end
   src = si.name or src
   if ev.kind == "crit" then
+    if ev.what == "heal" and not F.current then return false, "ignored" end
     if not ours(si) then return false, rejection(si) end
     enqueue(F.pending, { expires = now + 1000, src = src, amount = ev.amount, what = ev.what })
     return false, "pending"
   end
   local dst = name(ev.dst, ctx)
-  local di = ctx.classify(dst)
+  local di
+  if ev.kind == "heal" and dst == "your pet" then
+    di = { side = "friend", owner = ctx.me }
+  else
+    di = ctx.classify(dst)
+  end
   dst = di.name or dst
+  if ev.kind == "heal" then return heal(F, ev, now, ctx, src, si, dst, di) end
   local outgoing = ours(si) and di.side == "enemy"
   local incoming = si.side == "enemy" and ours(di)
   local target = di.side == "enemy" and dst or src
@@ -309,11 +394,13 @@ function fights.event(F, ev, now, ctx)
     if not pet then class = di.class end
   end
   if ev.kind == "miss" then
+    if incoming and f then recap.miss(F, f, dst) end
     if not outgoing then return false, "ignored" end
     return attempt(F, now, "misses", who, class, target)
   end
   if not hit_field[ev.kind] or not ev.amount then return false, "ignored" end
   if incoming and ev.kind == "spell" and di.side == "me" and duplicate(F, ev, src, now) then
+    if not ev.unknown then recap.hit(F, now, dst, src, ev, true) end
     return false, "ignored"
   end
   f = f or start(F, now, ctx)
@@ -330,15 +417,19 @@ function fights.event(F, ev, now, ctx)
   if not ev.unknown then m.last = now end
   flush_attempts(F, f, target, now)
   local a, sec = actor(f, who, class), second(f, now)
+  bucket(f.heal_timeline, sec, 0)
+  bucket(f.taken_timeline, sec, incoming and ev.amount or 0)
   if outgoing then
     outgoing_hit(f, a, pet, ev, sec, now, critical)
     m.taken = m.taken + ev.amount
   else
     a.taken, f.taken, m.dealt = a.taken + ev.amount, f.taken + ev.amount, m.dealt + ev.amount
     bucket(f.timeline, sec, 0)
+    bucket(a.taken_timeline, sec, ev.amount)
+    recap.hit(F, now, dst, src, ev, false)
   end
   F.rev = F.rev + 1
-  return true, "counted", outgoing and "outgoing" or "incoming", critical
+  return true, "counted", outgoing and "outgoing" or "incoming", critical, incoming and dst or nil
 end
 
 function fights.tick(F, now)
@@ -356,6 +447,7 @@ end
 
 function fights.finish(F)
   local f = F.current
+  recap.reset(F)
   F.current, F.pending, F.incoming = nil, {}, {}
   if not f then return nil end
   f.name, f.extra = fights.title(f)
@@ -389,6 +481,7 @@ end
 function fights.ranked(f, by)
   by = by or "damage"
   local dur = f.duration or fights.duration(f)
+  if by == "healing" or by == "received" then return healing.rows(f, by, dur) end
   local list = {}
   local total = by == "taken" and f.taken or f.total
   for _, a in pairs(f.actors) do
@@ -396,6 +489,7 @@ function fights.ranked(f, by)
       local swings = a.melee_hits + a.misses
       local row = {
         name = a.name, class = a.class, value = a[by], pct = total > 0 and a[by] / total * 100 or 0,
+        healing = a.healing, received = a.received,
         dps = a.damage / dur, active_dps = a.damage / (active_seconds(a) or dur),
         participation_dps = a.damage / (a.participation_seconds or dur),
         max = a.max, max_ability = a.max_ability,
@@ -411,6 +505,14 @@ function fights.ranked(f, by)
   return list
 end
 
+function fights.heal_spells(f, name, by)
+  return healing.rows(f, by or "healing", f.duration or fights.duration(f), name, "spells")
+end
+
+function fights.heal_targets(f, name, by)
+  return healing.rows(f, by or "healing", f.duration or fights.duration(f), name, "targets")
+end
+
 function fights.abilities(f, name)
   local a = f.actors[name]
   if not a then return {} end
@@ -420,6 +522,7 @@ function fights.abilities(f, name)
     -- crit_pct stays nil for a kind that cannot crit and for a restored ability that predates crit damage.
     local known = can_crit[ab.kind] and ab.crit_damage
     list[#list + 1] = { name = key, kind = ab.kind, damage = ab.damage, hits = ab.hits, max = ab.max,
+      resists = ab.resists or 0,
       avg = ab.hits > 0 and ab.damage / ab.hits or 0, pct = a.damage > 0 and ab.damage / a.damage * 100 or 0,
       dps = ab.damage / duration, crit_damage = known or nil,
       crit_pct = known and ab.damage > 0 and known / ab.damage * 100 or nil }
@@ -441,12 +544,6 @@ function fights.mobs(f)
   return list
 end
 
-local function copy(t)
-  local out = {}
-  for k, v in pairs(t) do out[k] = v end
-  return out
-end
-
 -- A sum stays unknown (nil) once any part predates crit damage tracking.
 local function add_known(x, y)
   if x and y then return x + y end
@@ -456,6 +553,11 @@ end
 local function add(s, f, live, merging)
   local duration = f.duration or fights.duration(f)
   s.total, s.taken, s.kills = s.total + f.total, s.taken + f.taken, s.kills + f.kills
+  s.healing = s.healing + (f.healing or 0)
+  if f.healing == nil then s.healing_partial = true end
+  recap.rollup(s, f, live, merging)
+  observations.rollup(s, f, live)
+  support.rollup(s, f, live)
   if not merging then
     local scope = f.scope or "unknown"
     s.scope = s.scope and s.scope ~= scope and "mixed" or scope
@@ -469,6 +571,7 @@ local function add(s, f, live, merging)
       s.actors[name] = b
     end
     local b = actor(s, name, a.class)
+    healing.rollup(b, a, live, merging, copy)
     for _, k in ipairs(sums) do b[k] = b[k] + a[k] end
     b.crit_damage = add_known(b.crit_damage, a.crit_damage)
     if a.max > b.max then b.max, b.max_ability = a.max, a.max_ability end
@@ -488,6 +591,7 @@ local function add(s, f, live, merging)
       else
         if live then c = copy(c) b.abilities[key] = c end
         c.damage, c.hits, c.max = c.damage + ab.damage, c.hits + ab.hits, math.max(c.max, ab.max)
+        if ab.resists then c.resists = (c.resists or 0) + ab.resists end
         c.crit_damage = add_known(c.crit_damage, ab.crit_damage)
       end
     end
@@ -547,24 +651,40 @@ function fights.merge(F, id)
   f.scope, f.target, f.login, f.merge_pets = newer.scope, newer.target, true, newer.merge_pets
   f.start, f.last, f.wall, f.zone, f.me = older.start, newer.last, older.wall, newer.zone, newer.me
   f.duration = fights.duration(f)
+  f.graph_omitted = older.graph_omitted or newer.graph_omitted
   local size = math.floor((f.last - f.start) / 1000) + 1
-  f.offset = math.max(older.offset, size - fights.TIMELINE_MAX)
+  -- A tail heal may land after the last damage while the fight is still open.
+  local graph_size = math.max(size, math.floor((newer.start - f.start) / 1000) + newer.offset + #newer.heal_timeline)
+  f.offset = math.max(older.offset, graph_size - fights.TIMELINE_MAX)
   if newer.offset > 0 then
     -- Don't fill already-discarded seconds of the newer graph with invented zeroes.
     f.offset = math.max(f.offset, math.floor((newer.start - f.start) / 1000) + newer.offset)
   end
-  for _, part in ipairs({ older, newer }) do
-    add(f, part, false, true)
-    local shift = math.floor((part.start - f.start) / 1000) + part.offset - f.offset
-    add_timeline(f.timeline, part.timeline, shift)
-    for name, a in pairs(part.actors) do add_timeline(f.actors[name].timeline, a.timeline, shift) end
+  add(f, older, false, true)
+  add(f, newer, false, true)
+  if not f.graph_omitted then
+    for _, part in ipairs({ older, newer }) do
+      local shift = math.floor((part.start - f.start) / 1000) + part.offset - f.offset
+      add_timeline(f.timeline, part.timeline, shift)
+      add_timeline(f.taken_timeline, part.taken_timeline, shift)
+      add_timeline(f.heal_timeline, part.heal_timeline, shift)
+      for name, a in pairs(part.actors) do
+        local dst = f.actors[name]
+        add_timeline(dst.timeline, a.timeline, shift)
+        add_timeline(dst.heal_timeline, a.heal_timeline, shift)
+        add_timeline(dst.received_timeline, a.received_timeline, shift)
+        add_timeline(dst.taken_timeline, a.taken_timeline, shift)
+      end
+    end
+    bucket(f.timeline, size - f.offset, 0)
+    bucket(f.taken_timeline, size - f.offset, 0)
+    bucket(f.heal_timeline, graph_size - f.offset, 0)
   end
-  bucket(f.timeline, size - f.offset, 0)
   f.name, f.extra = fights.title(f)
   F.history[at] = f
   table.remove(F.history, at + 1)
   changed_history(F)
-  return f
+  return F.history[at]
 end
 
 function fights.configure(F, opts)
@@ -575,6 +695,7 @@ function fights.configure(F, opts)
 end
 
 function fights.clear(F)
+  recap.reset(F)
   F.history, F.current, F.pending, F.incoming = {}, nil, {}, {}
   changed_history(F)
 end
@@ -633,6 +754,7 @@ local function restore_fight(f)
   if not whole(f.offset) then f.offset = 0 end
   f.count = nil
   f.login, f.timeline = false, timeline(f.timeline)
+  f.taken_timeline, f.heal_timeline = timeline(f.taken_timeline), timeline(f.heal_timeline)
   if type(f.scope) ~= "string" then f.scope = "unknown" end
   if type(f.target) ~= "string" then f.target = nil end
   if type(f.zone) ~= "string" then f.zone = "" end
@@ -660,10 +782,13 @@ local function restore_fight(f)
     if not number(a.first) or not number(a.last) or a.first > a.last then a.first, a.last = nil, nil end
     a.active_seconds, a.participation_seconds = nil, nil
     a.timeline, a.name = timeline(a.timeline), key
+    a.heal_timeline, a.received_timeline = timeline(a.heal_timeline), timeline(a.received_timeline)
+    a.taken_timeline = timeline(a.taken_timeline)
     for label, ab in pairs(a.abilities) do
       if type(label) ~= "string" or type(ab) ~= "table" or not hit_field[ab.kind] or
           not whole(ab.damage) or not whole(ab.hits) or not whole(ab.max) then return false end
       if type(ab.name) ~= "string" then ab.name = label end
+      if ab.resists ~= nil and (not whole(ab.resists) or ab.resists > a.resists) then return false end
       if ab.crit_damage == nil and a.crits == 0 then ab.crit_damage = 0 end
       if ab.crit_damage ~= nil and (not whole(ab.crit_damage) or ab.crit_damage > ab.damage) then return false end
       local field = hit_field[ab.kind]
@@ -673,6 +798,8 @@ local function restore_fight(f)
       end
     end
   end
+  if not healing.valid(f, whole, number) or not recap.valid(f) then return false end
+  if not observations.valid(f) or not support.valid(f) then return false end
   if type(f.name) ~= "string" or not whole(f.extra) then f.name, f.extra = fights.title(f) end
   return true
 end

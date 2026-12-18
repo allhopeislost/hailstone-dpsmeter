@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes a release of DPS Meter as a Hailstone add-on (the client's docs/addons.md): packs dpsmeter/ (the client's
+# Makes a release of Combat Meter as a Hailstone add-on (the client's docs/addons.md): packs dpsmeter/ (the client's
 # tools/make_addon.py), signs hailstone-addon.txt, and with --publish uploads both as a GitHub release of this
 # repository, the one players paste on the Add-ons screen. The tests run first.
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 NAME=dpsmeter
 CAPS=read,commands,events,ui # README "For server owners"
 RELEASE_REPO=projecthailstone/hailstone-dpsmeter
-DESCRIPTION="A damage meter: your group's damage per second now, and every fight kept with its details."
+DESCRIPTION="Combat Meter tracks damage, healing, death recaps, effect uptime and charm duration."
 AUTHOR="Project Hailstone"
 MIN_CLIENT=0.7.2-beta # the UI files call the client's API as hs, a global since 0.7.2-beta
 
@@ -40,6 +40,7 @@ fi
 (cd "$here" && lua5.5 tests/run.lua)
 rm -rf "$out"
 python3 "$client/tools/make_addon.py" --name "$NAME" --kind script --version "$version" --caps "$CAPS" \
+    --required-tlos EverQuest,Me,Group,Zone --suggested-tlos Pet,Target \
     --dir "$here/dpsmeter" --author "$AUTHOR" --description "$DESCRIPTION" --min-client "$MIN_CLIENT" \
     --notes "https://github.com/$RELEASE_REPO/releases/tag/$tag" --out "$out"
 "$sign" sign "$key" "$out/hailstone-addon.txt"
@@ -47,6 +48,6 @@ python3 "$client/tools/make_addon.py" --name "$NAME" --kind script --version "$v
 ls -l "$out"
 
 if [ "$publish" = "--publish" ]; then
-  gh release create "$tag" -R "$RELEASE_REPO" --target "$(git -C "$here" rev-parse HEAD)" --title "DPS Meter $version" \
+  gh release create "$tag" -R "$RELEASE_REPO" --target "$(git -C "$here" rev-parse HEAD)" --title "Combat Meter $version" \
      --notes "Install from Hailstone's Add-ons screen: paste https://github.com/$RELEASE_REPO." "$out"/*
 fi

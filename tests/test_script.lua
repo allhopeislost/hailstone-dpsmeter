@@ -32,7 +32,9 @@ local function host(files, old)
   }
   local hs = {
     chat_group = function() if h.bad_report then error("report unavailable") end return false end,
-    player = function() return { name = h.char, zone_id = h.zone, target_id = h.target } end,
+    player = function()
+      return { name = h.char, zone_id = h.zone, target_id = h.target, spawn_id = 1, pet_id = h.pet }
+    end,
     spawns = constant(spawns), spawn = function(i) return spawns[i] end,
     ui_function = function(name, fn) h.ui[name] = fn end,
     chat = function(line) h.messages[#h.messages + 1] = line end, menu = function() end,
@@ -40,6 +42,7 @@ local function host(files, old)
   if not old then
     hs.raid = function() return { active = not h.solo, name = { "Aria", "Friend", "Raider" } } end
   end
+  h.spawns, h.mq = spawns, mq
   local env = setmetatable({
     require = function(name)
       if name == "mq" then return mq end
@@ -270,4 +273,87 @@ case("script: save refusal never stops capture", function()
   h.step(3500)
   eq(h.ui.state().error, nil)
   eq(h.ui.state().saved, 2)
+end)
+
+case("script: switch metrics, inspect a heal and restore a death from the same pull", function()
+  local h = host()
+  local ui = h.ui
+  h.cmd("healing")
+  eq(ui.state().settings.metric, "healing")
+  eq(ui.set("metric", "invalid"), false)
+  ui.set("recap_seconds", 90)
+  eq(ui.state().settings.recap_seconds, 60)
+  h.step(50, mine, "A wisp hits YOU for 75 points of damage.")
+  h.step(1000, "Friend has healed you for 30 points of damage. (Mend)", "You have cured your target of Poison!")
+  eq(ui.state().rows[1].name, "Friend")
+  eq(ui.state().spark[2], 30)
+  eq(ui.heal_spells(1, "Friend", "healing")[1].name, "Mend")
+  eq(ui.heal_targets(1, "Aria", "received")[1].name, "Friend")
+  eq(ui.support(1).cures, 1)
+  h.cmd("received")
+  eq(ui.state().rows[1].name, "Aria")
+  eq(ui.fight(1, "received").series[1].timeline[2], 30)
+  h.step(750, "A wisp hits YOU for 125 points of damage.", "You have been slain by A wisp!")
+  h.cmd("taken")
+  eq(ui.state().rows[1].value, 200)
+  eq(ui.fight(1, "taken").tanks[1].spike, 200)
+  for _, page in ipairs({ "effects", "support", "mobs", "charm", "deaths" }) do
+    h.cmd(page)
+    eq(ui.state().metric_request, page)
+    eq(ui.state().details_open, true)
+  end
+  local death = ui.recaps(1)[1]
+  eq(death.victim, "Aria") eq(death.killer, "A wisp")
+  eq(death.seconds, 60) eq(death.healing, 30) eq(death.last_heal, 0.75)
+  eq(ui.command("recap", 1, 1, "Stale", 1, death.age), false)
+  eq(ui.command("recap", 1, 1, death.victim, 1, death.age), true)
+  check(h.messages[#h.messages]:find("200 taken, 30 healed", 1, true))
+  h.cmd("end")
+  h.step(3500)
+  local saved = host(h.files)
+  eq(saved.ui.state().settings.metric, "taken")
+  eq(saved.ui.recaps(0)[1].damage, 200)
+  eq(saved.ui.support(1).cures, 1)
+  eq(saved.ui.fight(1, "healing").timeline[2], 30)
+  saved.cmd("export", "1")
+  saved.step(50)
+  local csv = saved.files[base .. "_report.csv"]
+  check(csv:find("direct_or_unspecified_healing,hot_healing,critical_healing", 1, true))
+  local _, matches = csv:gsub(",30,0,0\r\n", "")
+  eq(matches, 2, "generic healing appears on the healer and spell rows")
+  saved.cmd("recap", "1")
+  check(saved.messages[#saved.messages]:find("Aria slain by A wisp", 1, true))
+end)
+
+case("script: charm changes ownership immediately and saves only completed records per character", function()
+  local h = host()
+  h.cmd("show")
+  eq(h.ui.visible(), false)
+  h.ui.set("charm_timer", true)
+  h.spawns[7] = { name = "a_beast04", id = 7, npc = true, owner = 1, incarnation = 11 }
+  h.mq.TLO.Pet = { ID = function() return h.pet end, Charmed = {
+    Spell = { ID = constant(101), Name = constant("Beguile") }, Duration = constant(20000) } }
+  h.pet = 7
+  h.step(50, "a beast bites A wisp for 45 points of damage.", "A wisp hits a beast for 22 points of damage.")
+  eq(h.ui.visible(), true)
+  eq(h.ui.state().charm.remaining, 20)
+  eq(h.ui.charm().current.damage, 45)
+  eq(h.ui.charm().current.taken, 22)
+  h.pet, h.spawns[7].owner = nil, 0
+  h.step(200, "a beast bites YOU for 60 points of damage.")
+  eq(h.ui.visible(), false)
+  eq(h.ui.state().fight.taken, 82)
+  eq(h.ui.charm().breaks, 1)
+  eq(h.ui.charm().history[1].duration, 0.2)
+  h.char = "Bard"
+  h.step(50)
+  eq(h.ui.charm().count, 0)
+  h.char = "Aria"
+  h.step(50)
+  eq(h.ui.charm().current, nil)
+  eq(h.ui.charm().groups[1].spell, "Beguile")
+  h.cmd("clear")
+  h.step(50)
+  h.step(2000)
+  eq(host(h.files).ui.charm().count, 0)
 end)

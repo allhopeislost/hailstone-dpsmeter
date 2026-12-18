@@ -40,6 +40,20 @@ case("roster: player, group, mercenaries, named pets and outsiders", function()
   eq(r:classify("Absent").reason, "unknown")
 end)
 
+case("roster: a charm break refreshes both the raid pet list and the spawn list", function()
+  local player = { name = "Sage", spawn_id = 11, pet_id = 9 }
+  local r = fixture({ { id = 9, name = "a_wisp03", npc = true } }, function()
+    return { active = true, name = { "Sage" }, pet_spawn_id = { player.pet_id } }
+  end)
+  r:tick(0, player, "raid")
+  eq(r:classify("a wisp").owner, "Sage")
+  player.pet_id = 0
+  r:tick(50, player, "raid")
+  eq(r:classify("a wisp").side, "enemy")
+  r:tick(100, player, "raid")
+  eq(r.scans, 2)
+end)
+
 case("roster: temporary pets named for a known player count for that player", function()
   local r = fixture({
     { id = 15, name = "Stranger" },

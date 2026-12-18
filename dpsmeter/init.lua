@@ -50,7 +50,8 @@ local open, details_open, settings_request = true, false, 0
 local paths, settings_dirty, history_dirty
 local saved_count, save_error, notice, notice_until = 0, nil, nil, 0
 local rev, epoch = 1, tostring(mq.gettime())
-local sessions, state_cache = {}, nil
+local sessions = {}
+local cached = { state = nil } -- Keep transient state in a field for Lua's generational collector.
 
 local function say(text) hs.chat('[Combat Meter] ' .. text, 15) end
 local function feedback(ok, message)
@@ -143,7 +144,7 @@ local function load_all(now)
   apply()
   history.restore(F, read(paths.fights))
   saved_count = #F.history
-  sessions, state_cache = {}, nil
+  sessions, cached.state = {}, nil
   rev, epoch = rev + 1, tostring(now) .. "/" .. tostring(rev)
 end
 
@@ -271,7 +272,7 @@ hs.ui_function("recaps", function(id) return recap.list(find(tonumber(id) or 0))
 hs.ui_function("state", function()
   -- Keep sorting and formatting off unchanged draws. Time affects rates, age and the live sparkline.
   local second = math.floor(mq.gettime() / 1000)
-  local old = state_cache
+  local old = cached.state
   if old and old.rev == rev and old.list_rev == F.rev and old.second == second and old.charm_rev == C.rev then
     return old
   end
@@ -290,7 +291,7 @@ hs.ui_function("state", function()
     while #out.rows > S.rows do table.remove(out.rows) end
     if f.id > 0 then out.spark = spark(f, 40) end
   end
-  state_cache = out
+  cached.state = out
   return out
 end)
 

@@ -198,6 +198,50 @@ case("fights: critical banners pair once with the following hit, including opene
   eq(F.current.actors.Me.spell_crits, 0, "zone transitions clear pending messages")
 end)
 
+case("fights: the player's own melee crit notice pairs with the hit before it", function()
+  local F = fights.new()
+  -- The client draws the player's melee from OP_Damage, before the server's notice for it.
+  feed(F, 0, "You slash a gnoll for 235 points of damage.")
+  local ok, reason = feed(F, 5, "Me scores a critical hit! (235)")
+  eq(ok, false) eq(reason, "paired")
+  feed(F, 10, "You crush a gnoll for 258 points of damage.")
+  feed(F, 20, "You strike a gnoll for 900 points of damage.")
+  feed(F, 25, "Me's holy blade cleanses his target!(900)")
+  local a = F.current.actors.Me
+  eq(a.melee_crits, 2) eq(a.crits, 2) eq(a.crit_damage, 1135) eq(a.damage, 1393, "the notice is never damage")
+  local by = {}
+  for _, ab in ipairs(fights.abilities(F.current, "Me")) do by[ab.name] = ab end
+  eq(by.Slash.crit_damage, 235) eq(by.Crush.crit_damage, 0) eq(by.Strike.crit_damage, 900)
+  eq(select(2, feed(F, 30, "Me scores a critical hit! (235)")), "pending")
+  eq(a.crits, 2, "a hit pairs with one notice at most")
+  fights.tick(F, 40)
+  feed(F, 50, "You slash a gnoll for 300 points of damage.")
+  local _, late = feed(F, 1100, "Me scores a critical hit! (300)")
+  eq(late, "pending", "a hit older than the pairing window is not marked")
+  eq(a.crits, 2)
+  -- Others and spells announce first: an earlier equal hit by them is never marked.
+  feed(F, 1200, "Soandso slashes a gnoll for 50 points of damage.")
+  eq(select(2, feed(F, 1210, "Soandso scores a critical hit! (50)")), "pending")
+  feed(F, 1220, "You hit a gnoll for 70 points of non-melee damage.")
+  eq(select(2, feed(F, 1230, "You deliver a critical blast! (70)")), "pending")
+  eq(F.current.actors.Soandso.crits, 0) eq(a.spell_crits, 0)
+  -- A hit for another target still consumes its notice, without counting.
+  local G = fights.new()
+  feed(G, 0, "You slash a gnoll for 10 points of damage.")
+  local fctx = {}
+  for k, v in pairs(ctx) do fctx[k] = v end
+  fctx.target = "a gnoll scout"
+  fights.event(G, parse.line("You slash a gnoll for 20 points of damage."), 5, fctx)
+  eq(select(2, fights.event(G, parse.line("Me scores a critical hit! (20)"), 6, fctx)), "paired")
+  eq(G.current.actors.Me.crits, 0)
+  -- A finished fight is never changed afterwards.
+  local H = fights.new()
+  feed(H, 0, "You slash a gnoll for 40 points of damage.")
+  local done = fights.finish(H)
+  eq(select(2, feed(H, 5, "Me scores a critical hit! (40)")), "pending")
+  eq(done.actors.Me.crits, 0)
+end)
+
 case("fights: crit damage per player and ability, unknown for older saved fights", function()
   local F = fights.new()
   feed(F, 0, "You deliver a critical blast! (300)")

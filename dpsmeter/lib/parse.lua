@@ -11,7 +11,8 @@
 --           13327 OTHER_HIT_DOT       "%1 has taken %2 damage from %3 by %4."
 --           12954 YOU_TAKE_DOT        "You have taken %1 damage from %2 by %3"
 --   healing 9068 / 419 direct, 4600 / 4601 landing, 12976 / 12997 / 12998 HoT, 427 / 1039 exceptional heal
---   crits   1023 CRITICAL_HIT, 1021 CRIPPLING_BLOW, 1024 DEADLY_STRIKE, 428 YOU_CRIT_BLAST, 1040 OTHER_CRIT_BLAST;
+--   crits   1023 CRITICAL_HIT, 1021 CRIPPLING_BLOW, 1024 DEADLY_STRIKE, 1009 SLAY_UNDEAD, 428 YOU_CRIT_BLAST,
+--           1040 OTHER_CRIT_BLAST;
 --           Triune / NMS: a blast with the spell name after it, and their own critical DoT lines (CRITS below)
 --   deaths  12113 "You have slain %1!", 12114 "%1 has been slain by %2!", 12107 "You have been slain by %1!"
 --
@@ -217,6 +218,10 @@ local CRITS = {
     return { kind = "crit", src = who(s), amount = num(n), what = "melee" }
   end },
   { "^(.+) scores a Deadly Strike! ?%(([%d,]+)%)$", function(s, n)
+    return { kind = "crit", src = who(s), amount = num(n), what = "melee" }
+  end },
+  -- A paladin's Slay Undead (1009 SLAY_UNDEAD): "Tharic's holy blade cleanses his target!(8850)".
+  { "^(.-)'s holy blade cleanses %a+ target! ?%(([%d,]+)%)$", function(s, n)
     return { kind = "crit", src = who(s), amount = num(n), what = "melee" }
   end },
 }

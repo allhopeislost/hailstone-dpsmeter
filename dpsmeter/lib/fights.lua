@@ -9,6 +9,8 @@ local fights = { TIMELINE_MAX = 900, POINT_LIMIT = 5000000 }
 local hit_field = { melee = "melee_hits", spell = "spell_hits", dot = "dot_ticks", ds = "shield_hits" }
 -- Only these kinds pair with a crit notice (match_crit); DoT ticks and shields never report one.
 local can_crit = { melee = true, spell = true }
+-- A crit notice and its hit arrive within this many milliseconds of each other, in either order.
+local CRIT_PAIR_MS = 1000
 local sums = { "damage", "taken", "pet", "hits", "misses", "crits", "melee_hits", "spell_hits",
   "dot_ticks", "shield_hits", "resists", "melee_crits", "spell_crits" }
 
@@ -23,6 +25,7 @@ function fights.new(opts)
     next_id = 1,
     rev = 1,
     pending = {},   -- notices and attempts before the hit, never saved on disk
+    recent = {},    -- hits without a crit yet, for a notice that follows its hit; never saved on disk
     incoming = {},  -- opposite forms of an incoming spell report can describe the same damage
     rollups = {},
   }
@@ -201,11 +204,15 @@ local function enqueue(queue, item)
   queue[#queue + 1] = item
 end
 
+-- The notice type ("melee", "blast" or "heal") that can mark a hit of this kind as critical.
+local function crit_what(kind) return kind == "spell" and "blast" or kind end
+
 -- Crit notices arrive separately, sometimes without a matching hit. Never add the banner amount.
 -- Match the unmerged actor so a pet's crit can't attach to a hit by its owner.
+-- Most notices come before their hit; the player's own melee hit comes first and its notice after (recall_crit).
 local function match_crit(F, src, ev, now)
   if ev.kind ~= "melee" and ev.kind ~= "spell" and ev.kind ~= "heal" then return false end
-  local what = ev.kind == "spell" and "blast" or ev.kind
+  local what = crit_what(ev.kind)
   for i, p in ipairs(F.pending) do
     if p.what == what and p.src == src and p.amount == ev.amount and p.expires >= now then
       table.remove(F.pending, i)
@@ -287,15 +294,50 @@ local function duplicate(F, ev, src, now)
   return false
 end
 
+local function mark_crit(a, ab, kind, amount)
+  a.crits = a.crits + 1
+  local key = kind == "spell" and "spell_crits" or "melee_crits"
+  a[key] = a[key] + 1
+  a.crit_damage = a.crit_damage + amount
+  ab.crit_damage = ab.crit_damage + amount
+end
+
+-- Keep the player's uncritical melee hit briefly, so a crit notice that follows it can still mark it.
+-- seen.a and seen.ab stay nil for a hit that was not counted (another target); the notice is still consumed.
+local function remember_hit(F, src, ev, now)
+  local seen = { expires = now + CRIT_PAIR_MS, src = src, amount = ev.amount, what = crit_what(ev.kind),
+    kind = ev.kind }
+  enqueue(F.recent, seen)
+  return seen
+end
+
+-- Keep the match keys until their original expiry, without retaining a finished or cleared fight.
+-- A late notice for one of these hits must not get queued for the next fight.
+local function detach_hits(F)
+  for _, h in ipairs(F.recent) do
+    h.f, h.a, h.ab, h.closed = nil, nil, nil, true
+  end
+end
+
+-- A notice after its hit: prefer the closest earlier match, including a hit on a filtered target.
+local function recall_crit(F, src, ev, now)
+  for i = #F.recent, 1, -1 do
+    local h = F.recent[i]
+    if h.what == ev.what and h.src == src and h.amount == ev.amount and h.expires >= now then
+      table.remove(F.recent, i)
+      if h.closed then return "unpaired" end
+      if h.a and h.f == F.current then
+        mark_crit(h.a, h.ab, h.kind, h.amount)
+        F.rev = F.rev + 1
+      end
+      return "paired"
+    end
+  end
+end
+
 local function outgoing_hit(f, a, pet, ev, sec, now, critical)
   local amount, field = ev.amount, hit_field[ev.kind]
   a.damage, a.hits, a[field] = a.damage + amount, a.hits + 1, a[field] + 1
-  if critical then
-    a.crits = a.crits + 1
-    local key = ev.kind == "spell" and "spell_crits" or "melee_crits"
-    a[key] = a[key] + 1
-    a.crit_damage = a.crit_damage + amount
-  end
   if amount > a.max then a.max, a.max_ability = amount, ev.ability end
   a.first, a.last = a.first or now, now
   if pet then a.pet = a.pet + amount end
@@ -304,10 +346,11 @@ local function outgoing_hit(f, a, pet, ev, sec, now, critical)
   if pet then key = "Pet: " .. key end
   local ab = ability(a, key, ev.kind)
   ab.damage, ab.hits, ab.max = ab.damage + amount, ab.hits + 1, math.max(ab.max, amount)
-  if critical then ab.crit_damage = ab.crit_damage + amount end
+  if critical then mark_crit(a, ab, ev.kind, amount) end
   bucket(a.timeline, sec, amount)
   bucket(f.timeline, sec, amount)
   f.total = f.total + amount
+  return ab
 end
 
 local anonymous = { side = "enemy" }
@@ -356,7 +399,9 @@ function fights.event(F, ev, now, ctx)
   if ev.kind == "crit" then
     if ev.what == "heal" and not F.current then return false, "ignored" end
     if not ours(si) then return false, rejection(si) end
-    enqueue(F.pending, { expires = now + 1000, src = src, amount = ev.amount, what = ev.what })
+    local reason = recall_crit(F, src, ev, now)
+    if reason then return false, reason end
+    enqueue(F.pending, { expires = now + CRIT_PAIR_MS, src = src, amount = ev.amount, what = ev.what })
     return false, "pending"
   end
   local dst = name(ev.dst, ctx)
@@ -373,6 +418,8 @@ function fights.event(F, ev, now, ctx)
   local target = di.side == "enemy" and dst or src
   local f = F.current
   local critical = outgoing and match_crit(F, src, ev, now)
+  -- Only the player's own melee hit comes before its notice; the client draws it from OP_Damage.
+  local seen = outgoing and not critical and ev.kind == "melee" and src == ctx.me and remember_hit(F, src, ev, now)
   if ctx.target and (ev.unknown or target ~= ctx.target) then return false, "other_target", nil, critical end
   if not outgoing and not incoming then
     local reason = rejection(si, di)
@@ -420,7 +467,8 @@ function fights.event(F, ev, now, ctx)
   bucket(f.heal_timeline, sec, 0)
   bucket(f.taken_timeline, sec, incoming and ev.amount or 0)
   if outgoing then
-    outgoing_hit(f, a, pet, ev, sec, now, critical)
+    local ab = outgoing_hit(f, a, pet, ev, sec, now, critical)
+    if seen then seen.f, seen.a, seen.ab = f, a, ab end
     m.taken = m.taken + ev.amount
   else
     a.taken, f.taken, m.dealt = a.taken + ev.amount, f.taken + ev.amount, m.dealt + ev.amount
@@ -434,6 +482,7 @@ end
 
 function fights.tick(F, now)
   expire(F.pending, now)
+  expire(F.recent, now)
   expire(F.incoming, now)
   local f = F.current
   if not f then return nil end
@@ -448,6 +497,7 @@ end
 function fights.finish(F)
   local f = F.current
   recap.reset(F)
+  detach_hits(F)
   F.current, F.pending, F.incoming = nil, {}, {}
   if not f then return nil end
   f.name, f.extra = fights.title(f)
@@ -696,6 +746,7 @@ end
 
 function fights.clear(F)
   recap.reset(F)
+  detach_hits(F)
   F.history, F.current, F.pending, F.incoming = {}, nil, {}, {}
   changed_history(F)
 end

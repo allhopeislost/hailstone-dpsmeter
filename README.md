@@ -130,8 +130,11 @@ unpaired crit notices and unreadable damage lines here. These counters only see 
   full combat sentences to the script before shortening them for display. For a missing spell, compare the same
   target, amount and time in the caster's own log and the observer's log.
 - Direct non-melee hits without a spell name appear as **Unknown direct / proc**. Named spells and DoT ticks
-  retain their labels. Casting and crit notices add no damage. A crit is matched once to a subsequent hit from
-  the same source with the same type and amount within one second.
+  retain their labels. Casting and crit notices add no damage. Each crit notice matches at most one hit from
+  the same source with the same type and amount within one second. For your own melee attacks, including Slay
+  Undead, the meter checks the most recent matching hit first. Other notices match a following hit.
+  If the matching hit belongs to a fight you ended or cleared, the late notice stays unpaired and gives
+  no credit to the next fight.
 - By default pets count toward their owners. The meter uses explicit ownership, roster and spawn IDs and
   recognisable pet, swarm pet and warder names with a known owner. A temporary pet the server names for a known
   player with a backtick (``Soandso`s Animated Corpse`` from Wake the Dead or Army of the Dead, a doppelganger, a

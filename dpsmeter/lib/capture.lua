@@ -23,7 +23,7 @@ function capture.record(c, ev, ok, reason, direction, paired)
   -- Count a notice until a corresponding hit arrives. A notice never contributes damage.
   if paired then c.unpaired.count = c.unpaired.count - 1 end
   if ev and ev.kind == "crit" then
-    if reason == "pending" then c.unpaired.count = c.unpaired.count + 1 end
+    if reason == "pending" or reason == "unpaired" then c.unpaired.count = c.unpaired.count + 1 end
     return
   end
   if ev and (ev.kind == "miss" or ev.kind == "death") then return end

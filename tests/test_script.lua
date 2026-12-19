@@ -226,6 +226,22 @@ case("script: one settings destination, clean visibility, local report and CSV",
   eq(ui.fight(0).head.total, 0)
 end)
 
+case("script: a late melee notice cannot give the next fight a crit", function()
+  for _, boundary in ipairs({ "end", "clear" }) do
+    local h = host()
+    h.step(50, mine)
+    h.cmd(boundary)
+    h.step(50, "Aria scores a critical hit! (31)")
+    h.step(50, "You crush A wisp for 31 points of damage.")
+    eq(h.ui.state().rows[1].crits, 0, boundary)
+    eq(diag(h, "Unpaired crit notices").count, 1)
+    h.step(50, "Aria's holy blade cleanses her target!(31)")
+    eq(h.ui.state().rows[1].crits, 1)
+    eq(h.ui.state().fight.total, 31)
+    eq(diag(h, "Unpaired crit notices").count, 1)
+  end
+end)
+
 case("script: unpaired notices remain visible without ever adding damage", function()
   local h = host()
   h.step(50, "Friend delivers a critical blast! (77)", "Friend delivers a critical blast! (81)")

@@ -1,0 +1,52 @@
+local skills = require('lib.skills')
+
+-- Force, heading, pitch, secondary and special: padding to the 30-byte CombatDamage_Struct.
+local TAIL = string.rep("\0", 17)
+
+local function packet(target, source, kind, damage)
+  return string.pack("<I2I2BI4i4", target, source, kind, 0, damage) .. TAIL
+end
+
+case("skills: the player's own special attacks by damage type", function()
+  local K = skills.new()
+  skills.packet(K, packet(5, 1, 26, 300), 1, 0)
+  skills.packet(K, packet(5, 1, 23, 120), 1, 0)
+  skills.packet(K, packet(5, 1, 52, 90), 1, 0)
+  skills.packet(K, packet(5, 1, 38, 70), 1, 0)
+  skills.packet(K, packet(5, 1, 21, 60), 1, 0)
+  skills.packet(K, packet(5, 1, 30, 50), 1, 0)
+  eq(skills.take(K, "kick", 300, 10), "Flying Kick")
+  eq(skills.take(K, "strike", 120, 10), "Eagle Strike")
+  eq(skills.take(K, "strike", 90, 10), "Tiger Claw")
+  eq(skills.take(K, "kick", 70, 10), "Round Kick")
+  eq(skills.take(K, "strike", 60, 10), "Dragon Punch")
+  eq(skills.take(K, "kick", 50, 10), "Kick")
+  eq(skills.take(K, "kick", 300, 10), nil, "each packet names one line")
+end)
+
+case("skills: other sources, misses, weapons, short packets and old packets are ignored", function()
+  local K = skills.new()
+  skills.packet(K, packet(5, 2, 26, 300), 1, 0)
+  skills.packet(K, packet(5, 1, 26, 0), 1, 0)
+  skills.packet(K, packet(5, 1, 26, -3), 1, 0)
+  skills.packet(K, packet(5, 1, 1, 300), 1, 0)
+  skills.packet(K, "short", 1, 0)
+  skills.packet(K, packet(5, 1, 26, 300), nil, 0)
+  eq(#K.queue, 0)
+  skills.packet(K, packet(5, 1, 26, 300), 1, 0)
+  eq(skills.take(K, "strike", 300, 10), nil, "the verb must match")
+  eq(skills.take(K, "kick", 300, 5000), nil, "too old")
+  eq(#K.queue, 0, "expired packets are dropped")
+  for i = 1, 100 do skills.packet(K, packet(5, 1, 30, i), 1, 0) end
+  eq(#K.queue, skills.QUEUE_MAX, "a bounded queue")
+  eq(skills.take(K, "kick", 1, 10), nil, "the oldest is dropped")
+  eq(skills.take(K, "kick", 100, 10), "Kick")
+end)
+
+case("skills: equal hits pair oldest first", function()
+  local K = skills.new()
+  skills.packet(K, packet(5, 1, 26, 50), 1, 0)
+  skills.packet(K, packet(5, 1, 30, 50), 1, 0)
+  eq(skills.take(K, "kick", 50, 10), "Flying Kick")
+  eq(skills.take(K, "kick", 50, 10), "Kick")
+end)

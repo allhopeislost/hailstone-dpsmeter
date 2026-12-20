@@ -12,6 +12,7 @@ local recap = require('lib.recap')
 local observations = require('lib.observations')
 local charm = require('lib.charm')
 local support = require('lib.support')
+local skills = require('lib.skills')
 
 local TICK_MS = 50
 local DEFAULTS = { idle = 6, who = "group", merge_pets = true, history = 40, rows = 6, view = "fight",
@@ -452,6 +453,17 @@ end)
 
 -- ---------------------------------------------------------------- incoming chat and the script tick
 
+-- The player's spawn id, kept by the main loop for the packet hook. Just after a zone-in, packets can arrive before
+-- the next tick sets the new id; those few hits keep the chat's verb.
+local my_id
+-- Name the player's kicks and strikes from OP_Damage when the script may read packets; otherwise skip it.
+local K = skills.new()
+if type(hs.on_packet) == "function" then
+  pcall(hs.on_packet, "zone", "in", skills.OPCODE, function(_, data)
+    skills.packet(K, data, my_id, mq.gettime())
+  end)
+end
+
 mq.event('dpsmeter', '#*#', function(line)
   if rates.line(R, line) then return end
   if support.line(U, line, F.current) then F.rev = F.rev + 1 end
@@ -461,6 +473,7 @@ mq.event('dpsmeter', '#*#', function(line)
     return
   end
   local now = mq.gettime()
+  if ev.kind == "melee" and ev.src == parse.ME then ev.skill = skills.take(K, ev.ability, ev.amount, now) end
   local ok, reason, direction, paired = fights.event(F, ev, now, ctx)
   charm.event(C, ev, now, ctx, ok, direction)
   capture.record(counters, ev, ok, reason, direction, paired)
@@ -470,6 +483,7 @@ while true do
   local now = mq.gettime()
   load_all(now)
   local p = hs.player()
+  my_id = p and p.spawn_id
   local z = p and p.zone_id or 0
   if z ~= zone then
     charm.finish(C, now, "zone")

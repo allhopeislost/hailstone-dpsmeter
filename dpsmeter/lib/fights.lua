@@ -338,11 +338,12 @@ end
 local function outgoing_hit(f, a, pet, ev, sec, now, critical)
   local amount, field = ev.amount, hit_field[ev.kind]
   a.damage, a.hits, a[field] = a.damage + amount, a.hits + 1, a[field] + 1
-  if amount > a.max then a.max, a.max_ability = amount, ev.ability end
+  if amount > a.max then a.max, a.max_ability = amount, ev.skill or ev.ability end
   a.first, a.last = a.first or now, now
   if pet then a.pet = a.pet + amount end
-  local key = ev.ability or "?"
-  if ev.kind == "melee" then key = key:sub(1, 1):upper() .. key:sub(2) end
+  -- ev.skill: the exact special attack, when the script could read it from the packet (lib/skills.lua).
+  local key = ev.skill or ev.ability or "?"
+  if ev.kind == "melee" and not ev.skill then key = key:sub(1, 1):upper() .. key:sub(2) end
   if pet then key = "Pet: " .. key end
   local ab = ability(a, key, ev.kind)
   ab.damage, ab.hits, ab.max = ab.damage + amount, ab.hits + 1, math.max(ab.max, amount)

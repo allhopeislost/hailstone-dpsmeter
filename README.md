@@ -74,9 +74,11 @@ Each fight shows its number beside the scope. Use this number for the optional c
 shows which spells and healers reached them. Both views show HPS, periodic ticks, exceptional heals, averages
 and largest heals. Hover a row to compare explicit HoT ticks with direct or unspecified healing. Generic
 messages can describe either kind of heal. Critical healing is a share
-of the same total and can include both types. The graph uses the same fight clock as damage. **Taken** ranks incoming
-damage. Its **Defenses** view separates pets from their owners and shows largest hit, peak damage in any
-three-second window and the percentage of observed melee swings that missed.
+of the same total and can include both types. The graph uses the same fight clock as damage. **Taken** lists the attackers
+that hit your side. Select one to see its damage by attack type (the melee verb as the chat names it, or the spell
+or DoT), with hits, average, largest hit and how many of its melee attacks were avoided, and its avoided attacks
+by result (miss, rune, block, parry, dodge, riposte, invulnerable and others). These are counts only: armor mitigation is not in the chat,
+and the meter does not estimate damage that did not land. The compact meter ranks damage taken per player.
 
 - Heals count only while a fight is open, including its idle grace period. They do not start or extend fights.
   Focus requires the recipient to have participated in the fight. The roster filter applies to both ends of

@@ -149,20 +149,6 @@ function recap.list(f)
   return out
 end
 
-function recap.tanks(f)
-  local out = {}
-  for name, t in pairs(f.tanks or {}) do
-    local swings = t.melee_hits + t.misses
-    out[#out + 1] = { name = name, taken = t.taken, hits = t.hits, melee_hits = t.melee_hits,
-      max = t.max, spike = t.spike, misses = t.misses, avoided = swings > 0 and 100 * t.misses / swings or nil }
-  end
-  table.sort(out, function(a, b)
-    if a.taken == b.taken then return a.name < b.name end
-    return a.taken > b.taken
-  end)
-  return out
-end
-
 local function copy(t)
   local out = {}
   for k, v in pairs(t or {}) do out[k] = v end

@@ -102,9 +102,6 @@ local function fixture()
       if id == 1 then hd.healing = nil end
       if id == 0 then hd.healing_partial = true end
       return { head = hd, damage = { row }, taken = data.taken, healing = data.healing, received = data.received,
-        tanks = { { name = "Tank", taken = 180, hits = 2, melee_hits = 2, misses = 1, max = 100, spike = 180,
-          avoided = 100 / 3 }, { name = "Pet", taken = 0, hits = 0, melee_hits = 0, misses = 2, max = 0,
-          spike = 0, avoided = 100 } },
         effects = { { name = "Grasp", kind = "Root", target = "Goblin", seconds = 10, observed = 40, pct = 25 } },
         mobs = { { name = "Goblin", taken = 100, dealt = 180 } }, timeline = hd.graph_omitted and {} or timeline,
         series = series }
@@ -308,11 +305,9 @@ case("Modern meter switches datasets, links healing details and keeps received h
   page = draw("##dpsrow1", "##dpsrow1")
   check(page.DTPS and page.tip:find("1.8 DTPS"), "incoming rate uses damage taken")
   eq(calls.metric, "taken")
-  check(page["ALL ATTACKERS"] and page["DTPS FROM 1:00"], "incoming graph and attackers")
-  page = draw("##dpstankviewdefense", "##dpsdefenser1")
-  check(page["3S PEAK"] and page["33%"] and page.Pet and page["100%"], "separate tank and missed-only pet")
-  check(page.tip:find("Largest hit  100"), "defensive statistics for actual victim")
-  page = draw("##dpstankviewmobs", "##dpsattacksr1")
+  check(page.ATTACKER and page["DTPS FROM 1:00"], "incoming graph and attackers")
+  check(not page["##dpstankviewdefense"] and not page["ALL ATTACKERS"], "Taken has one view")
+  page = draw(nil, "##dpsattacksr1")
   eq(calls.attacksMob, "Goblin", "the first attacker is chosen")
   check(page.ATTACKER and page["AVOID %"] and page.Hit and page.Venom, "attacks by type")
   check(page.Melee and page.DoT and page["62%"] and page["Miss 3"] and page["Rune 2"], "kinds, avoid share and results")

@@ -198,6 +198,116 @@ case("fights: critical banners pair once with the following hit, including opene
   eq(F.current.actors.Me.spell_crits, 0, "zone transitions clear pending messages")
 end)
 
+case("fights: a riposte report moves the counterattack just before it to Riposte", function()
+  local F = fights.new()
+  local function by(f)
+    local t = {}
+    for _, ab in ipairs(fights.abilities(f, "Me")) do t[ab.name] = ab end
+    return t
+  end
+  -- The server swings back first, then reports the riposte; a crit notice can sit in between.
+  feed(F, 0, "You slash a gnoll for 100 points of damage.")
+  feed(F, 10, "You slash a gnoll for 300 points of damage.")
+  feed(F, 10, "Me scores a critical hit! (300)")
+  feed(F, 10, "A gnoll tries to hit YOU, but YOU riposte!")
+  local a, t = F.current.actors.Me, by(F.current)
+  eq(t.Riposte.damage, 300) eq(t.Riposte.hits, 1) eq(t.Riposte.crit_damage, 300)
+  eq(t.Slash.damage, 100) eq(t.Slash.hits, 1) eq(t.Slash.crit_damage, 0)
+  eq(a.damage, 400, "moving a hit never changes the total") eq(a.melee_crits, 1)
+  eq(a.max_ability, "riposte")
+  -- A crit notice after the riposte report still marks the moved hit.
+  feed(F, 20, "You crush a gnoll for 50 points of damage.")
+  feed(F, 20, "A gnoll tries to hit YOU, but YOU riposte!")
+  feed(F, 20, "Me scores a critical hit! (50)")
+  t = by(F.current)
+  eq(t.Riposte.damage, 350) eq(t.Riposte.crit_damage, 350)
+  eq(t.Crush, nil, "an emptied ability is removed")
+  -- No counterattack: not facing the NPC, a missed counterattack, or another attack in between.
+  feed(F, 30, "You slash a gnoll for 70 points of damage.")
+  feed(F, 30, "You cannot see your target.")
+  feed(F, 30, "A gnoll tries to hit YOU, but YOU riposte!")
+  feed(F, 40, "You slash a gnoll for 80 points of damage.")
+  feed(F, 40, "You try to slash a gnoll, but miss!")
+  feed(F, 40, "A gnoll tries to hit YOU, but YOU riposte!")
+  feed(F, 50, "You slash a gnoll for 90 points of damage.")
+  feed(F, 50, "A gnoll hits YOU for 10 points of damage.")
+  feed(F, 50, "A gnoll tries to hit YOU, but YOU riposte!")
+  -- Another NPC's riposte, and one long after the swing.
+  feed(F, 60, "You slash a gnoll for 110 points of damage.")
+  feed(F, 60, "A gnoll scout tries to hit YOU, but YOU riposte!")
+  feed(F, 70, "You slash a gnoll for 120 points of damage.")
+  feed(F, 2000, "A gnoll tries to hit YOU, but YOU riposte!")
+  t = by(F.current)
+  eq(t.Riposte.damage, 350, "none of these moved") eq(t.Slash.hits, 6)
+  -- A report pairs once, and a finished fight is never changed.
+  feed(F, 2100, "You slash a gnoll for 130 points of damage.")
+  feed(F, 2100, "A gnoll tries to hit YOU, but YOU riposte!")
+  feed(F, 2100, "A gnoll tries to hit YOU, but YOU riposte!")
+  eq(by(F.current).Riposte.hits, 3)
+  feed(F, 2200, "You slash a gnoll for 140 points of damage.")
+  local done = fights.finish(F)
+  feed(F, 2200, "A gnoll tries to hit YOU, but YOU riposte!")
+  eq(by(done).Riposte.hits, 3)
+  -- With focus, a swing at another NPC is the latest swing, and an equal earlier hit keeps the max label.
+  local G = fights.new()
+  local fctx = {}
+  for k, v in pairs(ctx) do fctx[k] = v end
+  fctx.target = "a gnoll"
+  fights.event(G, parse.line("You slash a gnoll for 500 points of damage."), 0, fctx)
+  fights.event(G, parse.line("You slash a gnoll for 40 points of damage."), 10, fctx)
+  fights.event(G, parse.line("You slash a gnoll scout for 60 points of damage."), 10, fctx)
+  fights.event(G, parse.line("A gnoll tries to hit YOU, but YOU riposte!"), 10, fctx)
+  eq(by(G.current).Riposte, nil, "a later swing at another NPC ends the window")
+  fights.event(G, parse.line("You slash a gnoll for 500 points of damage."), 20, fctx)
+  fights.event(G, parse.line("A gnoll tries to hit YOU, but YOU riposte!"), 20, fctx)
+  eq(by(G.current).Riposte.damage, 500)
+  eq(G.current.actors.Me.max_ability, "slash", "a tie did not set the max")
+end)
+
+case("fights: a riposte's return kick and its extra kicks stay Kick; the weapon counterattack moves", function()
+  local F = fights.new()
+  local function by(f)
+    local t = {}
+    for _, ab in ipairs(fights.abilities(f, "Me")) do t[ab.name] = ab end
+    return t
+  end
+  -- A log's order: the weapon counterattack, the return kick, extra kicks, then the report.
+  feed(F, 0, "You slash a gnoll for 100 points of damage.")
+  feed(F, 10, "You slash a gnoll for 513 points of damage.")
+  feed(F, 10, "You kick a gnoll for 570 points of damage.")
+  feed(F, 10, "You try to kick a gnoll, but miss!")
+  feed(F, 10, "You strike a gnoll for 44 points of damage.")
+  feed(F, 10, "You kick a gnoll for 416 points of damage.")
+  feed(F, 10, "A gnoll tries to bash YOU, but YOU riposte!")
+  local t = by(F.current)
+  eq(t.Riposte.damage, 513) eq(t.Riposte.hits, 1)
+  eq(t.Kick.damage, 986, "the kicks stay Kick") eq(t.Strike.damage, 44, "a monk strike is no weapon swing")
+  eq(t.Slash.damage, 100)
+  -- A missed counterattack before the kicks moves nothing, not even an earlier hit.
+  feed(F, 20, "You slash a gnoll for 200 points of damage.")
+  feed(F, 20, "You try to slash a gnoll, but miss!")
+  feed(F, 20, "You kick a gnoll for 300 points of damage.")
+  feed(F, 20, "A gnoll tries to hit YOU, but YOU riposte!")
+  -- Each weapon verb counts; a hand-to-hand punch is a weapon swing too.
+  feed(F, 25, "You punch a gnoll for 33 points of damage.")
+  feed(F, 25, "You kick a gnoll for 20 points of damage.")
+  feed(F, 25, "A gnoll tries to hit YOU, but YOU riposte!")
+  eq(by(F.current).Riposte.damage, 546)
+  -- Kicks alone, or a chain broken by another attack on the player, move nothing either.
+  feed(F, 30, "A gnoll hits YOU for 5 points of damage.")
+  feed(F, 30, "You kick a gnoll for 50 points of damage.")
+  feed(F, 30, "A gnoll tries to hit YOU, but YOU riposte!")
+  feed(F, 40, "You slash a gnoll for 60 points of damage.")
+  feed(F, 40, "A gnoll tries to kick YOU, but YOU block!")
+  feed(F, 40, "You kick a gnoll for 70 points of damage.")
+  feed(F, 40, "A gnoll tries to hit YOU, but YOU riposte!")
+  t = by(F.current)
+  eq(t.Riposte.damage, 546, "none of these moved") eq(t.Slash.damage, 360) eq(t.Kick.damage, 1426)
+  -- The kept chain is bounded.
+  for _ = 1, 20 do feed(F, 50, "You kick a gnoll for 1 point of damage.") end
+  check(#F.swings < 20, "a bounded chain")
+end)
+
 case("fights: the player's own melee crit notice pairs with the hit before it", function()
   local F = fights.new()
   -- The client draws the player's melee from OP_Damage, before the server's notice for it.

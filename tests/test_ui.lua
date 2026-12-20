@@ -113,6 +113,14 @@ local function fixture()
       calls.spells, calls.by, calls.name, calls.healId = calls.spells + 1, by, name, id
       return { heal("Test heal") }
     end,
+    mob_attacks = function(id, name)
+      calls.attacksId, calls.attacksMob = id, name
+      return { rows = {
+        { name = "Hit", kind = "melee", damage = 150, hits = 3, max = 60, avoided = 5, pct = 150 / 180 * 100,
+          avg = 50, avoid_pct = 62.5 },
+        { name = "Venom", kind = "dot", damage = 30, hits = 2, max = 15, avoided = 0, pct = 30 / 180 * 100, avg = 15 },
+      }, results = { { name = "miss", count = 3 }, { name = "rune", count = 2 } } }
+    end,
     heal_targets = function(id, name, by)
       calls.targets, calls.by, calls.name, calls.healId = calls.targets + 1, by, name, id
       return by == "received" and data.healing or data.received
@@ -304,6 +312,13 @@ case("Modern meter switches datasets, links healing details and keeps received h
   page = draw("##dpstankviewdefense", "##dpsdefenser1")
   check(page["3S PEAK"] and page["33%"] and page.Pet and page["100%"], "separate tank and missed-only pet")
   check(page.tip:find("Largest hit  100"), "defensive statistics for actual victim")
+  page = draw("##dpstankviewmobs", "##dpsattacksr1")
+  eq(calls.attacksMob, "Goblin", "the first attacker is chosen")
+  check(page.ATTACKER and page["AVOID %"] and page.Hit and page.Venom, "attacks by type")
+  check(page.Melee and page.DoT and page["62%"] and page["Miss 3"] and page["Rune 2"], "kinds, avoid share and results")
+  check(contains(page, "5 avoided (62% of melee)"), "avoided melee in the header")
+  check(page.tip:find("150 damage in 3 hits") and page.tip:find("Avoided  5"), "attack tooltip")
+  check(not contains(page, "Prevented") and not contains(page, "mitigated"), "counts only, no estimate")
   draw("##dpsmetricdamage")
   eq(st.settings.metric, "damage")
 end)

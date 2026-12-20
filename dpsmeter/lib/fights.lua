@@ -4,6 +4,7 @@ local healing = require('lib.healing')
 local recap = require('lib.recap')
 local observations = require('lib.observations')
 local support = require('lib.support')
+local inbound = require('lib.incoming')
 local fights = { TIMELINE_MAX = 900, POINT_LIMIT = 5000000 }
 
 local hit_field = { melee = "melee_hits", spell = "spell_hits", dot = "dot_ticks", ds = "shield_hits" }
@@ -281,10 +282,12 @@ local function duplicate(F, ev, src, now)
       if not unknown then
         local f = F.current
         local m = f.mobs[p.src]
+        inbound.unhit(m, { kind = "spell", amount = ev.amount })
         m.dealt = m.dealt - ev.amount
         if m.dealt == 0 then f.mobs[p.src] = nil end
         local named = mob(f, src)
         named.dealt, named.last = named.dealt + ev.amount, now
+        inbound.hit(named, ev)
         F.rev = F.rev + 1
       end
       return true
@@ -441,7 +444,10 @@ function fights.event(F, ev, now, ctx)
     if not pet then class = di.class end
   end
   if ev.kind == "miss" then
-    if incoming and f then recap.miss(F, f, dst) end
+    if incoming and f then
+      recap.miss(F, f, dst)
+      if f.mobs[target] then inbound.avoid(f.mobs[target], ev) end
+    end
     if not outgoing then return false, "ignored" end
     return attempt(F, now, "misses", who, class, target)
   end
@@ -472,6 +478,7 @@ function fights.event(F, ev, now, ctx)
     m.taken = m.taken + ev.amount
   else
     a.taken, f.taken, m.dealt = a.taken + ev.amount, f.taken + ev.amount, m.dealt + ev.amount
+    inbound.hit(m, ev)
     bucket(f.timeline, sec, 0)
     bucket(a.taken_timeline, sec, ev.amount)
     recap.hit(F, now, dst, src, ev, false)
@@ -563,6 +570,11 @@ function fights.heal_targets(f, name, by)
   return healing.rows(f, by or "healing", f.duration or fights.duration(f), name, "targets")
 end
 
+-- One NPC's attacks on our side by type, and its avoided attacks by result.
+function fights.mob_attacks(f, name)
+  return inbound.list(f.mobs[name])
+end
+
 function fights.abilities(f, name)
   local a = f.actors[name]
   if not a then return {} end
@@ -584,9 +596,14 @@ function fights.abilities(f, name)
   return list
 end
 
+-- The NPC rows without their attack breakdowns, which the window reads one NPC at a time (fights.mob_attacks).
 function fights.mobs(f)
   local list = {}
-  for _, m in pairs(f.mobs) do list[#list + 1] = m end
+  for _, m in pairs(f.mobs) do
+    local row = copy(m)
+    row.attacks, row.avoided = nil, nil
+    list[#list + 1] = row
+  end
   table.sort(list, function(x, y)
     if x.taken ~= y.taken then return x.taken > y.taken end
     return x.name < y.name
@@ -652,6 +669,7 @@ local function add(s, f, live, merging)
     n.taken, n.dealt, n.kills = n.taken + m.taken, n.dealt + m.dealt, n.kills + m.kills
     n.killed, n.killer = m.killed, m.killer
     n.ambiguous = m.ambiguous or n.ambiguous or n.kills > 1 or nil
+    inbound.rollup(n, m, live, copy)
   end
 end
 
@@ -816,6 +834,7 @@ local function restore_fight(f)
     m.name = key
     if not whole(m.kills) then m.kills = m.killed and 1 or 0 end
     if type(m.killer) ~= "string" then m.killer = nil end
+    inbound.restore(m)
   end
   for key, a in pairs(f.actors) do
     if type(key) ~= "string" or type(a) ~= "table" or type(a.abilities) ~= "table" then return false end

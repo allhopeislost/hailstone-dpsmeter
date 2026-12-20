@@ -321,6 +321,13 @@ hs.ui_function("fight", function(id, metric)
   return out
 end)
 
+hs.ui_function("mob_attacks", function(id, name)
+  local f = find(tonumber(id) or 0)
+  if not f or type(name) ~= "string" then return { rows = {}, results = {} } end
+  local rows, results = fights.mob_attacks(f, name)
+  return { rows = rows, results = results }
+end)
+
 for _, method in ipairs({ "heal_spells", "heal_targets" }) do
   hs.ui_function(method, function(id, name, by)
     local f = find(tonumber(id) or 0)

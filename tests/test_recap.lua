@@ -41,9 +41,9 @@ case("recap: one victim, one life, elapsed window, paired reports, HP samples an
   eq(#d.events, 5) eq(d.events[1].ago, 10) eq(d.events[2].src, "Biter")
   eq(d.events[2].ability, "Freeze") eq(d.events[3].hp, 35) eq(d.events[4].kind, "heal")
   eq(deaths[2].victim, "Pup") eq(deaths[2].damage, 120) eq(deaths[2].healing, 30)
-  local tanks = recap.tanks(F.current)
-  eq(tanks[1].name, "Pup") eq(tanks[2].spike, 60) eq(tanks[2].max, 41)
-  eq(tanks[2].melee_hits, 3) eq(tanks[2].avoided, 25)
+  local ari, pup = F.current.tanks.Ari, F.current.tanks.Pup
+  check(pup.taken > ari.taken, "the pet took the most") eq(ari.spike, 60) eq(ari.max, 41)
+  eq(ari.melee_hits, 3) eq(ari.misses, 1)
   feed(F, 11500, hit)
   feed(F, 11600, dead)
   eq(recap.list(F.current)[1].damage, 19)

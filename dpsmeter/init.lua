@@ -310,7 +310,7 @@ hs.ui_function("fight", function(id, metric)
     head = head(f), damage = fights.ranked(f, "damage"), taken = fights.ranked(f, "taken"),
     healing = fights.ranked(f, "healing"), received = fights.ranked(f, "received"),
     mobs = fights.mobs(f), timeline = graph(f, metric), series = {},
-    tanks = recap.tanks(f), effects = observations.list(f),
+    effects = observations.list(f),
   }
   if f.id > 0 then
     for i = 1, math.min(5, #out[metric]) do
@@ -319,6 +319,13 @@ hs.ui_function("fight", function(id, metric)
     end
   end
   return out
+end)
+
+hs.ui_function("mob_attacks", function(id, name)
+  local f = find(tonumber(id) or 0)
+  if not f or type(name) ~= "string" then return { rows = {}, results = {} } end
+  local rows, results = fights.mob_attacks(f, name)
+  return { rows = rows, results = results }
 end)
 
 for _, method in ipairs({ "heal_spells", "heal_targets" }) do

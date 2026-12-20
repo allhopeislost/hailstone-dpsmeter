@@ -232,7 +232,6 @@ local function openDetails(fightId, actor)
   sel.page = "fight"
   if fightId then sel.fight = fightId end
   sel.actor, sel.tab = actor, STAT[metric()].tab
-  if sel.tab == "taken" then sel.tank = "rank" end
   if not actor then cache.fightKey = nil end
 end
 
@@ -724,7 +723,7 @@ end
 -- ---------------------------------------------------------------- the details: pages
 
 local TABS = { { "done", "Damage" }, { "healing", "Healing", "Healing by caster" },
-  { "received", "Received", "Healing by recipient" }, { "taken", "Taken", "Damage taken and tanking" },
+  { "received", "Received", "Healing by recipient" }, { "taken", "Taken", "Damage taken, by attacker and attack type" },
   { "effects", "Effects", "Observed effect uptime" }, { "support", "Support", "Cures, dispels and resurrection" },
   { "mobs", "Mobs" }, { "deaths", "Deaths", "Death Recap" } }
 
@@ -926,65 +925,85 @@ local function heals(x, y, w, h, s, fd)
   }, { bar = function(r) return r.value / peak, LIVE end, tip = tip, empty = "No breakdown available" })
 end
 
-local DEFENSE_VIEWS = {
-  { "rank", "Damage", "Incoming damage using the meter's pet settings" },
-  { "defense", "Defenses", "Incoming hits and misses for each actual victim, including pets" },
-}
-local function defense(x, y, w, h, s, fd)
-  local view = segmented("##dpstankview", x + 2 * s, y, x + 188 * s, y + 20 * s, s, DEFENSE_VIEWS, sel.tank or "rank")
-  if view then sel.tank = view end
-  local by, bh = y + 28 * s, h - 28 * s
-  if sel.tank == "defense" then
-    -- Attack results belong to the actual victim, even when the damage ranking merges a pet into its owner.
-    local tanks = fd.tanks or {}
-    local top = tanks[1] and math.max(1, tanks[1].taken) or 1
-    local label = "Per victim, with pets listed separately"
-    T.Text(x + 202 * s, y + 3 * s, T.Fit(label, w - 210 * s, T.font.small), C.muted, T.font.small)
-    table_("##dpsdefense", x, by, w, bh, s, tanks, {
-      { "Victim", 0, nil, nameCell },
-      { "Taken", 64, "right", function(r) return fmt(r.taken), C.text end },
-      { "Hits", 50, "right", function(r) return r.hits end },
-      { "Melee", 57, "right", function(r) return r.melee_hits end },
-      { "Misses", 58, "right", function(r) return r.misses end },
-      { "Avoid", 58, "right", function(r) return r.avoided and pct(r.avoided) or UNKNOWN end },
-      { "Max hit", 64, "right", function(r) return fmt(r.max) end },
-      { "3s peak", 68, "right", function(r) return fmt(r.spike), C.gold end },
-    }, {
-      bar = function(r) return r.taken / top, C.hp end, empty = "No defensive records",
-      selected = function(r) return r.name == sel.actor end,
-      onClick = function(r) sel.actor = r.name end,
-      tip = function(r)
-        return r.name .. DOT .. T.Thousands(r.taken) .. " damage taken"
-          .. "\nMost damage in 3 seconds  " .. T.Thousands(r.spike) .. "\nLargest hit  " .. T.Thousands(r.max)
-          .. "\nAvoided melee  " .. (r.avoided and string.format("%.1f%%", r.avoided) or UNKNOWN)
-      end,
-    })
-    return
-  end
-  local hw = math.floor(w * 0.55)
-  local top = fd.taken[1] and math.max(1, fd.taken[1].taken) or 1
-  table_("##dpstaken", x, by, hw, bh, s, fd.taken, {
-    { "Player", 0, nil, nameCell },
-    { "Taken", 68, "right", function(r) return fmt(r.taken), C.text end },
-    { "%", 44, "right", function(r) return pct(r.pct) end },
-    { "DTPS", 60, "right", function(r) return dps(r.taken / fd.head.duration) end },
-  }, {
-    bar = function(r) return r.taken / top, C.hp end, empty = "Nobody was hit",
-    selected = function(r) return r.name == sel.actor end,
-    onClick = function(r) sel.actor = r.name end,
-    tip = function(r) return r.name .. DOT .. T.Thousands(r.taken) .. " damage taken" end,
-  })
+-- The attackers that dealt damage, most first; cached on the fight data until it is refetched.
+local function byDealt(fd)
   if not fd.by_dealt then
     fd.by_dealt = {}
     for _, m in ipairs(fd.mobs) do if (m.dealt or 0) > 0 then fd.by_dealt[#fd.by_dealt + 1] = m end end
     table.sort(fd.by_dealt, function(a, b) return a.dealt > b.dealt end)
   end
-  local topD = fd.by_dealt[1] and fd.by_dealt[1].dealt or 1
-  table_("##dpsdealt", x + hw + 10 * s, by, w - hw - 10 * s, bh, s, fd.by_dealt, {
-    { "All attackers", 0, nil, function(r) return r.name, C.text end },
+  return fd.by_dealt
+end
+
+local RESULT_LABEL = { miss = "Miss", rune = "Rune", block = "Block", parry = "Parry", dodge = "Dodge",
+  riposte = "Riposte", invulnerable = "Invulnerable", other = "Other" }
+local ATTACK_KIND = { melee = "Melee", spell = "Spell", dot = "DoT" }
+
+-- The type cell: a tag for its kind, then the attack.
+local function attackCell(r)
+  local kind = ATTACK_KIND[r.kind] or r.kind
+  return r.name, C.text, function(x0, y0, rowH)
+    local _, th = T.TextSize("Ag", T.font.tiny)
+    return tag(x0, y0 + (rowH - th - 2 * scale) / 2, kind, KIND_COLOR[r.kind] or C.muted, scale) + 6 * scale
+  end
+end
+
+-- One attacker's damage by type and its avoided attacks. Counts only: nothing here estimates prevented damage.
+local function attackers(x, y, w, h, s, fd)
+  local list = byDealt(fd)
+  local present = false
+  for _, m in ipairs(list) do if m.name == sel.mob then present = true end end
+  if not present then sel.mob = list[1] and list[1].name end
+  local lw = math.floor(w * 0.30)
+  local top = list[1] and list[1].dealt or 1
+  table_("##dpsbymob", x, y, lw, h, s, list, {
+    { "Attacker", 0, nil, function(r) return r.name, C.text end },
     { "Dealt", 62, "right", function(r) return fmt(r.dealt), C.text end },
-    { "%", 44, "right", function(r) return pct(r.dealt / math.max(1, fd.head.taken) * 100) end },
-  }, { bar = function(r) return r.dealt / topD, C.danger end, empty = "No attackers" })
+    { "%", 40, "right", function(r) return pct(r.dealt / math.max(1, fd.head.taken) * 100) end },
+  }, {
+    bar = function(r) return r.dealt / top, C.danger end, empty = "No attackers",
+    selected = function(r) return r.name == sel.mob end,
+    onClick = function(r) sel.mob = r.name end,
+  })
+  x, w = x + lw + 10 * s, w - lw - 10 * s
+  if not sel.mob then return end
+  if cache.attacksFight ~= cache.fight or cache.attacksMob ~= sel.mob then
+    cache.attacks = P.mob_attacks(sel.fight, sel.mob) or {}
+    cache.attacksFight, cache.attacksMob = cache.fight, sel.mob
+  end
+  local rows, results = cache.attacks.rows or {}, cache.attacks.results or {}
+  local hits, avoided, tries = 0, 0, 0
+  for _, r in ipairs(rows) do
+    hits, avoided = hits + r.hits, avoided + r.avoided
+    if r.kind == "melee" then tries = tries + r.hits + r.avoided end
+  end
+  local info = sel.mob .. DOT .. hits .. " hits" .. DOT .. avoided .. " avoided"
+  if tries > 0 then info = info .. " (" .. pct(avoided / tries * 100) .. " of melee)" end
+  T.Text(x, y, T.Fit(info, w, T.font.small), C.text, T.font.small)
+  local cx = x
+  for _, r in ipairs(results) do
+    local text = (RESULT_LABEL[r.name] or r.name) .. " " .. r.count
+    local tw = T.TextSize(text, T.font.tiny) + 8 * s
+    if cx + tw > x + w then break end
+    cx = cx + tag(cx, y + 22 * s, text, C.muted, s) + 4 * s
+  end
+  local peak = rows[1] and math.max(1, rows[1].damage) or 1
+  table_("##dpsattacks", x, y + 44 * s, w, h - 44 * s, s, rows, {
+    { "Type", 0, nil, attackCell },
+    { "Damage", 58, "right", function(r) return fmt(r.damage), C.text end },
+    { "Hits", 40, "right", function(r) return tostring(r.hits) end },
+    { "Avg", 46, "right", function(r) return r.avg and fmt(math.floor(r.avg + 0.5)) or UNKNOWN end },
+    { "Max", 46, "right", function(r) return fmt(r.max) end },
+    { "Avoided", 56, "right", function(r) return r.kind == "melee" and tostring(r.avoided) or UNKNOWN end },
+    { "Avoid %", 54, "right", function(r) return r.avoid_pct and pct(r.avoid_pct) or UNKNOWN end },
+  }, {
+    bar = function(r) return r.damage / peak, C.hp end, empty = "No attacks recorded",
+    tip = function(r)
+      return r.name .. DOT .. T.Thousands(r.damage) .. " damage in " .. r.hits .. " hits" .. DOT .. pct(r.pct)
+        .. " of this attacker's damage"
+        .. (r.kind == "melee" and ("\nAvoided  " .. r.avoided) or "")
+    end,
+  })
 end
 
 local function effects(x, y, w, h, s, fd)
@@ -1312,7 +1331,7 @@ local function fightPage(x, y, w, h, s)
   elseif sel.tab == "healing" or sel.tab == "received" then
     heals(x, by, w, bh, s, fd)
   elseif sel.tab == "taken" then
-    defense(x, by, w, bh, s, fd)
+    attackers(x, by, w, bh, s, fd)
   else
     local topM = fd.mobs[1] and math.max(1, fd.mobs[1].taken) or 1
     table_("##dpsmobs", x, by, w, bh, s, fd.mobs, {
@@ -1775,7 +1794,6 @@ ui.window("DPS Meter", function()
       sel.page = request == "charm" and "charm" or "fight"
       if request ~= "charm" then sel.tab = STAT[request] and STAT[request].tab or request or "done" end
       sel.fight, sel.actor, sel.death = request == "deaths" and 0 or nil, nil, nil
-      if request == "taken" then sel.tank = "rank" end
       cache.fightKey = nil
     end
     if data.settings_request and data.settings_request ~= (cache.settingsRequest or 0) then

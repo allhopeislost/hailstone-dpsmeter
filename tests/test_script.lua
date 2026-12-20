@@ -312,7 +312,8 @@ case("script: switch metrics, inspect a heal and restore a death from the same p
   h.step(750, "A wisp hits YOU for 125 points of damage.", "You have been slain by A wisp!")
   h.cmd("taken")
   eq(ui.state().rows[1].value, 200)
-  eq(ui.fight(1, "taken").tanks[1].spike, 200)
+  local wisp = ui.mob_attacks(1, ui.fight(1, "taken").mobs[1].name)
+  eq(wisp.rows[1].name, "Hit") eq(wisp.rows[1].damage, 200, "every hit by the wisp")
   for _, page in ipairs({ "effects", "support", "mobs", "charm", "deaths" }) do
     h.cmd(page)
     eq(ui.state().metric_request, page)

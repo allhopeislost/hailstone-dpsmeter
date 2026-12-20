@@ -34,15 +34,19 @@ function incoming.hit(m, ev)
   r.damage, r.hits, r.max = r.damage + ev.amount, r.hits + 1, math.max(r.max, ev.amount)
 end
 
--- Take back a hit recorded under an unnamed report, once a named report shows whose it was. The largest hit
--- cannot be recomputed; it is capped at what remains.
-function incoming.unhit(m, ev)
-  local key = ev.kind .. ":" .. label(ev.kind, ev.ability or UNKNOWN)
-  local r = m.attacks and m.attacks[key]
+local UNKNOWN_SPELL = "spell:" .. UNKNOWN
+
+function incoming.unknown_max(m)
+  local r = m and m.attacks and m.attacks[UNKNOWN_SPELL]
+  return r and r.max or 0
+end
+
+-- A named report supersedes one of the unnamed spell hits.
+function incoming.unhit(m, amount, largest)
+  local r = m.attacks and m.attacks[UNKNOWN_SPELL]
   if not r then return end
-  r.damage, r.hits = r.damage - ev.amount, r.hits - 1
-  r.max = math.min(r.max, r.damage)
-  if r.hits == 0 and r.avoided == 0 then m.attacks[key] = nil end
+  r.damage, r.hits, r.max = r.damage - amount, r.hits - 1, largest
+  if r.hits == 0 then m.attacks[UNKNOWN_SPELL] = nil end
 end
 
 -- One of this NPC's melee attacks on our side that did not land.

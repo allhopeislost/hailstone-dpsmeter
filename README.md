@@ -78,7 +78,10 @@ messages can describe either kind of heal. Critical healing is a share
 of the same total and can include both types. The graph uses the same fight clock as damage. **Taken** lists the attackers
 that hit your side. Select one to see its damage by attack type (the melee verb as the chat names it, or the spell
 or DoT), with hits, average, largest hit and how many of its melee attacks were avoided, and its avoided attacks
-by result (miss, rune, block, parry, dodge, riposte, invulnerable and others). These are counts only: armor mitigation is not in the chat,
+by result (miss, rune, block, parry, dodge, riposte, invulnerable and others). Opening misses count if the attacker joins
+the fight within the idle timeout. A miss alone does not start a fight or add an attacker. When a spell report
+identifies a previously unknown source, the remaining hits determine the largest unnamed hit.
+These are counts only. Armor mitigation is not in the chat,
 and the meter does not estimate damage that did not land. The compact meter ranks damage taken per player.
 
 - Heals count only while a fight is open, including its idle grace period. They do not start or extend fights.

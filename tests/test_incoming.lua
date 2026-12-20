@@ -127,3 +127,43 @@ case("incoming: saved breakdowns restore, and a damaged one is dropped without t
   eq(G.history[1].mobs["a gnoll"].attacks, nil) eq(G.history[1].mobs["a gnoll"].avoided, nil)
   eq(#fights.mob_attacks(G.history[1], "a gnoll"), 0)
 end)
+
+case("incoming: opening avoids count when a new attacker joins the fight", function()
+  local F = fights.new()
+  feed(F, 0, "A gnoll tries to hit YOU, but misses!")
+  eq(F.current, nil)
+  feed(F, 10, "A gnoll hits YOU for 40 points of damage.")
+  feed(F, 20, "A gnoll scout tries to hit YOU, but YOU parry!")
+  feed(F, 30, "A gnoll scout hits YOU for 5 points of damage.")
+  for _, name in ipairs({ "a gnoll", "a gnoll scout" }) do
+    local rows, res = fights.mob_attacks(F.current, name)
+    eq(rows[1].avoid_pct, 50, name)
+    eq(rows[1].avoided, 1)
+    eq(results(res)[name == "a gnoll" and "miss" or "parry"], 1)
+  end
+end)
+
+case("incoming: pending avoids expire and do not carry into the next fight", function()
+  local F = fights.new()
+  feed(F, 0, "A gnoll tries to hit YOU, but misses!")
+  feed(F, F.idle_ms + 1, "A gnoll hits YOU for 40 points of damage.")
+  eq(fights.mob_attacks(F.current, "a gnoll")[1].avoided, 0)
+  feed(F, F.idle_ms + 2, "A gnoll scout tries to hit YOU, but misses!")
+  fights.finish(F)
+  feed(F, F.idle_ms + 3, "A gnoll scout hits YOU for 5 points of damage.")
+  eq(fights.mob_attacks(F.current, "a gnoll scout")[1].avoided, 0)
+end)
+
+case("incoming: moving unnamed hits out of order restores the true remaining maximum", function()
+  local F = fights.new()
+  for i, n in ipairs({ 80, 20, 30, 70 }) do feed(F, i, "You have taken " .. n .. " points of damage.") end
+  feed(F, 10, "A gnoll hit YOU for 80 points of non-melee damage. (Fire)")
+  local function largest() return fights.mob_attacks(F.current, "Unknown spell source")[1].max end
+  eq(largest(), 70)
+  feed(F, 20, "A gnoll hit YOU for 70 points of non-melee damage. (Fire)")
+  eq(largest(), 30)
+  fights.tick(F, 500)
+  feed(F, 510, "You have taken 90 points of damage.")
+  feed(F, 520, "A gnoll hit YOU for 90 points of non-melee damage. (Fire)")
+  eq(largest(), 30, "the older maximum survives expiry")
+end)

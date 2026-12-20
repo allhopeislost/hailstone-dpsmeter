@@ -277,10 +277,16 @@ local function attempt(F, now, field, who, class, target, spell)
   return true, "counted"
 end
 
+-- A miss alone must not create a fight or a mob. Keep opening avoids in the
+-- bounded attempt queue until that attacker first deals or takes damage.
 local function flush_attempts(F, f, target, now)
   for i = #F.pending, 1, -1 do
     local p = F.pending[i]
-    if p.field and (not p.target or p.target == target) and p.expires >= now then
+    if p.avoid and p.target == target and p.expires >= now then
+      inbound.avoid(f.mobs[target], p.avoid)
+      if p.victim then recap.miss(F, f, p.victim) end
+      table.remove(F.pending, i)
+    elseif p.field and (not p.target or p.target == target) and p.expires >= now then
       count_attempt(actor(f, p.who, p.class), p.field, p.spell)
       table.remove(F.pending, i)
     end
@@ -297,18 +303,30 @@ local function duplicate(F, ev, src, now)
       if not unknown then
         local f = F.current
         local m = f.mobs[p.src]
-        inbound.unhit(m, { kind = "spell", amount = ev.amount })
+        -- Each unnamed report remembers the largest hit before it. Replay
+        -- later reports in the bounded pairing window, since they too can move.
+        local largest = p.previous_max
+        for j = i, #F.incoming do
+          local later = F.incoming[j]
+          if later.unknown then
+            later.previous_max = largest
+            largest = math.max(largest, later.amount)
+          end
+        end
+        inbound.unhit(m, ev.amount, largest)
         m.dealt = m.dealt - ev.amount
         if m.dealt == 0 then f.mobs[p.src] = nil end
         local named = mob(f, src)
         named.dealt, named.last = named.dealt + ev.amount, now
         inbound.hit(named, ev)
+        flush_attempts(F, f, src, now)
         F.rev = F.rev + 1
       end
       return true
     end
   end
-  enqueue(F.incoming, { amount = ev.amount, src = src, unknown = unknown, expires = now + 200 })
+  local previous = unknown and inbound.unknown_max(F.current and F.current.mobs[src])
+  enqueue(F.incoming, { amount = ev.amount, src = src, unknown = unknown, previous_max = previous, expires = now + 200 })
   return false
 end
 
@@ -533,9 +551,13 @@ function fights.event(F, ev, now, ctx)
     if not pet then class = di.class end
   end
   if ev.kind == "miss" then
-    if incoming and f then
-      recap.miss(F, f, dst)
-      if f.mobs[target] then inbound.avoid(f.mobs[target], ev) end
+    if incoming then
+      if f then recap.miss(F, f, dst) end
+      if f and f.mobs[target] then
+        inbound.avoid(f.mobs[target], ev)
+      else
+        enqueue(F.pending, { expires = now + F.idle_ms, target = target, avoid = ev, victim = not f and dst })
+      end
     end
     if not outgoing then return false, "ignored" end
     if src == ctx.me then remember_swing(F, now, target, ev.ability) end

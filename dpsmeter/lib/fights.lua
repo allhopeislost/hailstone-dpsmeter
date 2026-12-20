@@ -11,6 +11,10 @@ local hit_field = { melee = "melee_hits", spell = "spell_hits", dot = "dot_ticks
 local can_crit = { melee = true, spell = true }
 -- A crit notice and its hit arrive within this many milliseconds of each other, in either order.
 local CRIT_PAIR_MS = 1000
+-- A riposte's counterattack and the riposte report come from one server call; this allows for a late poll.
+local RIPOSTE_PAIR_MS = 1000
+-- The ability a counterattack is moved to, and its lower-case form for an actor's largest hit.
+local RIPOSTE, RIPOSTE_VERB = "Riposte", "riposte"
 local sums = { "damage", "taken", "pet", "hits", "misses", "crits", "melee_hits", "spell_hits",
   "dot_ticks", "shield_hits", "resists", "melee_crits", "spell_crits" }
 
@@ -26,6 +30,7 @@ function fights.new(opts)
     rev = 1,
     pending = {},   -- notices and attempts before the hit, never saved on disk
     recent = {},    -- hits without a crit yet, for a notice that follows its hit; never saved on disk
+    last_swing = nil, -- the player's latest melee swing, for a riposte report that follows it; never saved on disk
     incoming = {},  -- opposite forms of an incoming spell report can describe the same damage
     rollups = {},
   }
@@ -315,7 +320,7 @@ end
 -- A late notice for one of these hits must not get queued for the next fight.
 local function detach_hits(F)
   for _, h in ipairs(F.recent) do
-    h.f, h.a, h.ab, h.closed = nil, nil, nil, true
+    h.f, h.a, h.ab, h.swing, h.closed = nil, nil, nil, nil, true
   end
 end
 
@@ -328,11 +333,57 @@ local function recall_crit(F, src, ev, now)
       if h.closed then return "unpaired" end
       if h.a and h.f == F.current then
         mark_crit(h.a, h.ab, h.kind, h.amount)
+        if h.swing then h.swing.critical = true end
         F.rev = F.rev + 1
       end
       return "paired"
     end
   end
+end
+
+-- A riposte's counterattack is a plain melee line. The server swings back first and reports the riposte after it
+-- (zone/attack.cpp DoAttack, then DoRiposte), so the player's last swing on that NPC, with no other attack on the
+-- player in between, was the counterattack. A miss is remembered too (s.ab nil), so it is never taken for an
+-- earlier hit; "You cannot see your target." means there was no counterattack at all.
+local function remember_swing(F, now, target, hit)
+  local s = { expires = now + RIPOSTE_PAIR_MS, target = target }
+  if hit then
+    for k, v in pairs(hit) do s[k] = v end
+    if hit.seen then hit.seen.swing = s end
+  end
+  F.last_swing = s
+end
+
+local function ability_slot(a, ab)
+  for key, v in pairs(a.abilities) do
+    if v == ab then return key end
+  end
+end
+
+-- Move one counted hit from its melee ability to Riposte. The old ability keeps its largest hit.
+local function move_to_riposte(s)
+  local a, from, amount = s.a, s.ab, s.amount
+  local to = ability(a, RIPOSTE, "melee")
+  from.damage, from.hits = from.damage - amount, from.hits - 1
+  to.damage, to.hits, to.max = to.damage + amount, to.hits + 1, math.max(to.max, amount)
+  if s.critical then
+    from.crit_damage, to.crit_damage = from.crit_damage - amount, to.crit_damage + amount
+  end
+  if from.hits == 0 then
+    local key = ability_slot(a, from)
+    if key then a.abilities[key] = nil end
+  end
+  if s.set_max and a.max == amount then a.max_ability = RIPOSTE_VERB end
+  if s.seen then s.seen.ab = to end
+end
+
+-- The player riposted an attack by target: relabel the counterattack that came just before, if it hit.
+local function riposte(F, target, now)
+  local s = F.last_swing
+  F.last_swing = nil
+  if not (s and s.ab and s.target == target and s.expires >= now and s.f == F.current) then return end
+  move_to_riposte(s)
+  F.rev = F.rev + 1
 end
 
 local function outgoing_hit(f, a, pet, ev, sec, now, critical)
@@ -384,6 +435,10 @@ function fights.event(F, ev, now, ctx)
   if not ev then return false, "ignored" end
   if ev.amount and ev.amount <= 0 then return false, "ignored" end
   if ev.kind == "death" then return death(F, ev, now, ctx) end
+  if ev.kind == "noface" then
+    F.last_swing = nil
+    return false, "ignored"
+  end
   if ev.kind == "resist" then
     if ctx.target then return false, "other_target" end
     return attempt(F, now, "resists", ctx.me, ctx.classify(ctx.me).class, nil, ev.ability)
@@ -420,7 +475,15 @@ function fights.event(F, ev, now, ctx)
   local critical = outgoing and match_crit(F, src, ev, now)
   -- Only the player's own melee hit comes before its notice; the client draws it from OP_Damage.
   local seen = outgoing and not critical and ev.kind == "melee" and src == ctx.me and remember_hit(F, src, ev, now)
-  if ctx.target and (ev.unknown or target ~= ctx.target) then return false, "other_target", nil, critical end
+  -- Any other attack on the player ends the counterattack window; a riposte report closes it.
+  if incoming and di.side == "me" and (ev.kind == "melee" or ev.kind == "miss") then
+    if ev.kind == "miss" and ev.how == RIPOSTE_VERB then riposte(F, src, now) else F.last_swing = nil end
+  end
+  if ctx.target and (ev.unknown or target ~= ctx.target) then
+    -- A swing at an unfocused NPC is still the player's latest; an older one must not take its riposte.
+    if outgoing and src == ctx.me and (ev.kind == "melee" or ev.kind == "miss") then F.last_swing = nil end
+    return false, "other_target", nil, critical
+  end
   if not outgoing and not incoming then
     local reason = rejection(si, di)
     -- Continuing damage by outsiders on the same tracked NPC can bridge a short group pause.
@@ -443,6 +506,7 @@ function fights.event(F, ev, now, ctx)
   if ev.kind == "miss" then
     if incoming and f then recap.miss(F, f, dst) end
     if not outgoing then return false, "ignored" end
+    if src == ctx.me then remember_swing(F, now, target) end
     return attempt(F, now, "misses", who, class, target)
   end
   if not hit_field[ev.kind] or not ev.amount then return false, "ignored" end
@@ -467,8 +531,13 @@ function fights.event(F, ev, now, ctx)
   bucket(f.heal_timeline, sec, 0)
   bucket(f.taken_timeline, sec, incoming and ev.amount or 0)
   if outgoing then
+    local set_max = ev.amount > a.max
     local ab = outgoing_hit(f, a, pet, ev, sec, now, critical)
     if seen then seen.f, seen.a, seen.ab = f, a, ab end
+    if ev.kind == "melee" and src == ctx.me then
+      remember_swing(F, now, target, { f = f, a = a, ab = ab, amount = ev.amount, critical = critical,
+        set_max = set_max, seen = seen or nil })
+    end
     m.taken = m.taken + ev.amount
   else
     a.taken, f.taken, m.dealt = a.taken + ev.amount, f.taken + ev.amount, m.dealt + ev.amount
@@ -498,7 +567,7 @@ function fights.finish(F)
   local f = F.current
   recap.reset(F)
   detach_hits(F)
-  F.current, F.pending, F.incoming = nil, {}, {}
+  F.current, F.pending, F.incoming, F.last_swing = nil, {}, {}, nil
   if not f then return nil end
   f.name, f.extra = fights.title(f)
   f.duration = fights.duration(f)
@@ -747,7 +816,7 @@ end
 function fights.clear(F)
   recap.reset(F)
   detach_hits(F)
-  F.history, F.current, F.pending, F.incoming = {}, nil, {}, {}
+  F.history, F.current, F.pending, F.incoming, F.last_swing = {}, nil, {}, {}, nil
   changed_history(F)
 end
 

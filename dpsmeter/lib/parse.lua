@@ -152,6 +152,8 @@ local NOTICES = {
   { "^Your target resisted the (.+) spell%.$", function(sp)
     return { kind = "resist", src = parse.ME, ability = sp }
   end },
+  -- The server's answer when the player's swing, a riposte's counterattack too, cannot reach a target it is not facing.
+  { "^You cannot see your target%.$", function() return { kind = "noface" } end },
   { "^You have slain (.+)!$", function(v) return { kind = "death", victim = v, killer = parse.ME } end },
   { "^You have been slain by (.+)!$", function(k)
     if k == "an unseen hand" then k = nil end
@@ -259,7 +261,8 @@ function parse.line(text)
     local a, b, c, d = text:match(r[1])
     if a then
       local ev = r[2](a, b, c, d)
-      if ev and (ev.amount or ev.kind == "death" or ev.kind == "miss" or ev.kind == "resist") then return ev end
+      if ev and (ev.amount or ev.kind == "death" or ev.kind == "miss" or ev.kind == "resist" or
+          ev.kind == "noface") then return ev end
       break
     end
   end

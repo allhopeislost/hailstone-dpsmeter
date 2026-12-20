@@ -213,6 +213,7 @@ case("fights: a riposte report moves the counterattack just before it to Riposte
   local a, t = F.current.actors.Me, by(F.current)
   eq(t.Riposte.damage, 300) eq(t.Riposte.hits, 1) eq(t.Riposte.crit_damage, 300)
   eq(t.Slash.damage, 100) eq(t.Slash.hits, 1) eq(t.Slash.crit_damage, 0)
+  eq(t.Slash.max, 100, "the counterattack no longer sets the largest slash")
   eq(a.damage, 400, "moving a hit never changes the total") eq(a.melee_crits, 1)
   eq(a.max_ability, "riposte")
   -- A crit notice after the riposte report still marks the moved hit.

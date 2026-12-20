@@ -47,7 +47,8 @@ between hits. Ability DPS uses the full selected duration. A combined view can i
 Each fight shows its number beside the scope. Use this number for the optional command ID.
 
 - Inspect damage done and taken, individual abilities, pets, mobs, deaths and kills. Melee accuracy uses melee
-  hits and misses alone. Direct hits, DoT ticks, shields, spell and melee crits and your resist notices are separate.
+  hits and misses alone. A riposte report moves your latest matching weapon counterattack to Riposte.
+  Each ability’s largest hit counts only hits still in its row. Direct hits, DoT ticks, shields, spell and melee crits and your resist notices are separate.
   A missing swing count leaves the percentage blank. A resist notice alone cannot establish total casts.
 - A chosen player shows their **crit damage** and its share of their damage, their **crit rate** over melee and
   direct hits, the **average crit** against a normal hit, and a bar of normal against critical damage. The ability

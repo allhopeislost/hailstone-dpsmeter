@@ -386,11 +386,12 @@ local function ability_slot(a, ab)
   end
 end
 
--- Move one counted hit from its melee ability to Riposte. The old ability keeps its largest hit.
+-- Only the latest weapon swing can move. No later swing of that ability can
+-- have landed, so its previous maximum is still exact, including ties.
 local function move_to_riposte(s)
   local a, from, amount = s.a, s.ab, s.amount
   local to = ability(a, RIPOSTE, "melee")
-  from.damage, from.hits = from.damage - amount, from.hits - 1
+  from.damage, from.hits, from.max = from.damage - amount, from.hits - 1, s.previous_max
   to.damage, to.hits, to.max = to.damage + amount, to.hits + 1, math.max(to.max, amount)
   if s.critical then
     from.crit_damage, to.crit_damage = from.crit_damage - amount, to.crit_damage + amount
@@ -423,12 +424,13 @@ local function outgoing_hit(f, a, pet, ev, sec, now, critical)
   if ev.kind == "melee" and not ev.skill then key = key:sub(1, 1):upper() .. key:sub(2) end
   if pet then key = "Pet: " .. key end
   local ab = ability(a, key, ev.kind)
+  local previous_max = ab.max
   ab.damage, ab.hits, ab.max = ab.damage + amount, ab.hits + 1, math.max(ab.max, amount)
   if critical then mark_crit(a, ab, ev.kind, amount) end
   bucket(a.timeline, sec, amount)
   bucket(f.timeline, sec, amount)
   f.total = f.total + amount
-  return ab
+  return ab, previous_max
 end
 
 local anonymous = { side = "enemy" }
@@ -562,11 +564,11 @@ function fights.event(F, ev, now, ctx)
   bucket(f.taken_timeline, sec, incoming and ev.amount or 0)
   if outgoing then
     local set_max = ev.amount > a.max
-    local ab = outgoing_hit(f, a, pet, ev, sec, now, critical)
+    local ab, previous_max = outgoing_hit(f, a, pet, ev, sec, now, critical)
     if seen then seen.f, seen.a, seen.ab = f, a, ab end
     if ev.kind == "melee" and src == ctx.me then
       remember_swing(F, now, target, ev.ability, { f = f, a = a, ab = ab, amount = ev.amount, critical = critical,
-        set_max = set_max, seen = seen or nil })
+        set_max = set_max, previous_max = previous_max, seen = seen or nil })
     end
     m.taken = m.taken + ev.amount
   else

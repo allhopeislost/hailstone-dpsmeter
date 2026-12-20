@@ -43,6 +43,20 @@ case("skills: other sources, misses, weapons, short packets and old packets are 
   eq(skills.take(K, "kick", 100, 10), "Kick")
 end)
 
+case("skills: a killing blow from OP_Death, only the player's and only a named type", function()
+  local function death(killer, kind, damage)
+    return string.pack("<I4I4I4I4I4I4I4I4", 5, killer, 0, 0, 0xffffffff, kind, damage, 0)
+  end
+  local K = skills.new()
+  skills.death(K, death(1, 23, 1665), 1, 0)
+  skills.death(K, death(2, 23, 1665), 1, 0)
+  skills.death(K, death(1, 231, 500), 1, 0)
+  skills.death(K, death(1, 1, 300), 1, 0)
+  skills.death(K, "short", 1, 0)
+  eq(#K.queue, 1)
+  eq(skills.take(K, "strike", 1665, 10), "Eagle Strike")
+end)
+
 case("skills: equal hits pair oldest first", function()
   local K = skills.new()
   skills.packet(K, packet(5, 1, 26, 50), 1, 0)

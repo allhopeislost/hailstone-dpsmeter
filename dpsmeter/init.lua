@@ -462,6 +462,9 @@ if type(hs.on_packet) == "function" then
   pcall(hs.on_packet, "zone", "in", skills.OPCODE, function(_, data)
     skills.packet(K, data, my_id, mq.gettime())
   end)
+  pcall(hs.on_packet, "zone", "in", skills.DEATH_OPCODE, function(_, data)
+    skills.death(K, data, my_id, mq.gettime())
+  end)
 end
 
 mq.event('dpsmeter', '#*#', function(line)

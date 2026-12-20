@@ -140,7 +140,8 @@ local function fixture()
     abilities = function()
       return { { name = "Spells", kind = "spell", damage = 100, dps = 1, hits = 1, avg = 100, max = 100, pct = 100,
         crit_damage = 100, crit_pct = 100, resists = 2 }, { name = "Pyre", kind = "dot", damage = 50, dps = 1, hits = 1, avg = 50,
-        max = 50, pct = 50 } }
+        max = 50, pct = 50 }, { name = "Kick (any)", kind = "melee", damage = 30, dps = 1, hits = 1, avg = 30, max = 30,
+        pct = 30, crit_damage = 0, crit_pct = 0 } }
     end,
     set = function(k, v) data.settings[k] = v end,
     command = function(action, id, index, victim, fight, age)
@@ -260,6 +261,7 @@ case("Modern meter and Details use the selected range, actor and fight", functio
   draw("##dpstabdone") -- the abilities sit on the Damage done tab
   check(draw(nil, "##dpsabr1").tip:find("100%% of this damage was critical"), "ability tooltip")
   check(draw(nil, "##dpsabr2").tip:find("no crits for this kind"), "DoT tooltip")
+  check(draw(nil, "##dpsabr3").tip:find("Kick, Flying Kick and Round Kick as one damage type"), "shared skill type")
 end)
 
 local function contains(page, part)

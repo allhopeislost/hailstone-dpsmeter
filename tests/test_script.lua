@@ -40,6 +40,13 @@ local function host(files, old)
     chat = function(line) h.messages[#h.messages + 1] = line end, menu = function() end,
   }
   if not old then
+    h.hooks = {}
+    hs.on_packet = function(stream, direction, opcode, fn)
+      assert(stream == "zone" and direction == "in" and (opcode == 0x6f15 or opcode == 0x6517))
+      h.hooks[opcode] = function(data) fn(opcode, data) end
+    end
+  end
+  if not old then
     hs.raid = function() return { active = not h.solo, name = { "Aria", "Friend", "Raider" } } end
   end
   h.spawns, h.mq = spawns, mq
@@ -373,4 +380,23 @@ case("script: charm changes ownership immediately and saves only completed recor
   h.step(50)
   h.step(2000)
   eq(host(h.files).ui.charm().count, 0)
+end)
+
+case("script: a packet names the player's kick, and nothing changes without one", function()
+  local h = host()
+  -- target 5 (A wisp), source 1 (Aria), damage type 26 (Flying Kick), no spell, 40 damage
+  h.step(50)
+  -- the 13-byte head, padded to the 30-byte CombatDamage_Struct
+  h.hooks[0x6f15](string.pack("<I2I2BI4i4", 5, 1, 26, 0, 40) .. string.rep("\0", 17))
+  -- a killing blow: OP_Death (dead 5, killer 1, corpse, bind zone, spell, type 23, damage 90, unknown)
+  h.hooks[0x6517](string.pack("<I4I4I4I4I4I4I4I4", 5, 1, 0, 0, 0xffffffff, 23, 90, 0))
+  h.step(50, "You kick A wisp for 40 points of damage.", "You kick A wisp for 41 points of damage.",
+    "You strike A wisp for 90 points of damage.")
+  local names = {}
+  for _, ab in ipairs(h.ui.abilities(h.ui.state().fight.id, "Aria")) do names[ab.name] = ab.damage end
+  eq(names["Flying Kick"], 40) eq(names.Kick, 41, "an unmatched kick keeps the verb")
+  eq(names["Eagle Strike / Tiger Claw"], 90, "a killing blow is named from OP_Death")
+  local old = host(nil, true)
+  old.step(50, "You kick A wisp for 40 points of damage.")
+  eq(old.ui.abilities(old.ui.state().fight.id, "Aria")[1].name, "Kick", "no packet permission, no change")
 end)

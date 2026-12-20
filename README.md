@@ -207,6 +207,12 @@ Combat Meter is an ordinary player script, so your `hailstone.cfg` decides wheth
 (`[scripts] player = on` and the capabilities in `player_caps`). It needs `read`, `commands` (for its `/dps`
 command), `events` and `ui`. It never targets, casts, moves or sends chat.
 
+The release does not ask for `packets`. A copy that has it (a hand install where `player_caps` allows it) also
+reads the zone's OP_Damage and OP_Death packets, only to name the player's kicks and strikes, killing blows
+included. An EQEmu server sends one damage type for every kick and one for Eagle Strike and Tiger Claw, so those
+show as "Kick (any)" and "Eagle Strike / Tiger Claw"; Dragon Punch has its own. It never drops, changes or sends a
+packet. Without it those hits show as Kick and Strike, as the chat names them.
+
 ## Releasing
 
 ```sh

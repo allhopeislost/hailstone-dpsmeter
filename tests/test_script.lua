@@ -394,7 +394,7 @@ case("script: a packet names the player's kick, and nothing changes without one"
   local names = {}
   for _, ab in ipairs(h.ui.abilities(h.ui.state().fight.id, "Aria")) do names[ab.name] = ab.damage end
   eq(names["Flying Kick"], 40) eq(names.Kick, 41, "an unmatched kick keeps the verb")
-  eq(names["Eagle Strike"], 90, "a killing blow is named from OP_Death")
+  eq(names["Eagle Strike / Tiger Claw"], 90, "a killing blow is named from OP_Death")
   local old = host(nil, true)
   old.step(50, "You kick A wisp for 40 points of damage.")
   eq(old.ui.abilities(old.ui.state().fight.id, "Aria")[1].name, "Kick", "no packet permission, no change")

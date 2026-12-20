@@ -1,8 +1,9 @@
 -- The exact special attack behind the player's "kick" and "strike" lines. The chat gives one verb for several skills
 -- (the client's damage_verb); the zone's OP_Damage packet carries the damage type, so a script allowed to read
 -- packets can name a hit by it. A killing blow comes in OP_Death instead, which carries the same type. The server
--- gives several skills one type (EQEmu SkillDamageTypes: every kick 30, Eagle Strike and Tiger Claw 23), so such a
--- hit takes the name listed for its type below. Without the permission to read packets nothing changes.
+-- gives several skills one type (EQEmu SkillDamageTypes: every kick 30, Eagle Strike and Tiger Claw 23), so those
+-- types get a group name; the window's tooltip says what they include. Without the permission to read packets
+-- nothing changes.
 local skills = {}
 
 skills.OPCODE = 0x6f15 -- OP_Damage on RoF2 (CombatDamage_Struct)
@@ -10,8 +11,9 @@ skills.DEATH_OPCODE = 0x6517 -- OP_Death on RoF2 (the server's Death_Struct)
 
 -- Damage type -> the skill's name, and the chat verb the client writes for it.
 local SKILLS = {
-  [21] = { "Dragon Punch", "strike" }, [23] = { "Eagle Strike", "strike" }, [52] = { "Tiger Claw", "strike" },
-  [26] = { "Flying Kick", "kick" }, [30] = { "Kick", "kick" }, [38] = { "Round Kick", "kick" },
+  [21] = { "Dragon Punch", "strike" }, [23] = { "Eagle Strike / Tiger Claw", "strike" },
+  [52] = { "Tiger Claw", "strike" },
+  [26] = { "Flying Kick", "kick" }, [30] = { "Kick (any)", "kick" }, [38] = { "Round Kick", "kick" },
   [71] = { "Intimidation", "kick" },
 }
 -- The packet's head: target and source spawn ids, damage type, spell id, damage.

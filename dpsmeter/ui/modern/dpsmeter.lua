@@ -815,6 +815,12 @@ local function critBlock(x, y, w, s, r)
   end
 end
 
+-- Group names lib/skills.lua gives a damage type that the server shares between skills.
+local SHARED_SKILLS = {
+  ["Eagle Strike / Tiger Claw"] = "The server reports Eagle Strike and Tiger Claw as one damage type",
+  ["Kick (any)"] = "The server reports Kick, Flying Kick and Round Kick as one damage type",
+}
+
 local function abilityTip(r, duration)
   local text = string.format("%s\n%s damage (%s) in %d hits, %s on average, %s at most\n%.2f DPS over %.2f s",
     (KINDS[r.kind] or "Damage") .. DOT .. r.label, T.Thousands(r.damage), pct(r.pct), r.hits, fmt(r.avg), T.Thousands(r.max),
@@ -827,6 +833,7 @@ local function abilityTip(r, duration)
     text = text .. "\nCrit damage was not kept for older fights"
   end
   if (r.resists or 0) > 0 then text = text .. "\nObserved resists  " .. r.resists end
+  if SHARED_SKILLS[r.name] then text = text .. "\n" .. SHARED_SKILLS[r.name] end
   return text
 end
 
